@@ -1,0 +1,137 @@
+# Sparemint architecture
+
+Sparemint is a personal finance companion covering expenses, income, goals, savings,
+investments and source reconciliation. This document is the implementation proposal for the
+"Goals, Savings, Investments and Checkpoint-Driven Expense Tracking" amendment and the
+reference for how the code is organised.
+
+## 1. Starting point and assumptions
+
+The repository was an empty `flutter create` scaffold when this work started. The amendment
+refers to an existing investment domain, BLoCs, parsers and a Firestore architecture; none of
+them existed, so the following decisions were taken:
+
+| Topic | Decision |
+| --- | --- |
+| Investments | One investment domain (`features/investments`) is built and extended by goals. There is no second investment subsystem. |
+| Persistence | A `DocumentStore` abstraction with Firestore-shaped, user-scoped paths (`users/{userId}/{collection}/{id}`) and atomic transactions. The shipped implementation is local (journaled, on `shared_preferences`). A Firestore-backed store can implement the same interface without touching domain code. |
+| User | A single local user id (`local`) until authentication exists. |
+| State management | `flutter_bloc` cubits that reload when the store reports a change. |
+| Source connectors | The checkpoint engine and all cursor strategies are implemented against a `MessageSource` interface. Working sources are pasted messages and CSV statement import. Gmail, IMAP, SMS and Android notification connectors need credentials and native code and plug into the same interface. |
+| Intelligence | Only deterministic rules, arithmetic and historical aggregates. No LLM, ML or cloud AI of any kind. |
+
+## 2. Layering
+
+```
+lib/
+  core/                 money, periods, hashing, clock, document store
+  features/
+    accounts/           bank accounts, credit cards, statements
+    events/             event index, accounting rules, aggregates, event processor
+    ingestion/          sources, checkpoints, parsing, classification, categorization, review queue
+    goals/              goals, budget items, contributions, allocations, savings, projections
+    investments/        holdings, valuations, dividends, performance
+    insights/           deterministic insight engine, salary history
+    */presentation      screens and cubits
+  app/                  composition root, theme, navigation shell
+```
+
+Domain and application code is plain Dart and is tested without widgets.
+
+## 3. Strictly separated concepts
+
+| Concept | Stored as | Purpose |
+| --- | --- | --- |
+| Financial event | `financialEventIndex` (compact) | Dedupe, reconciliation, correction and reversal. Never a user-facing history. |
+| Financial aggregate | `financialAggregates` | Daily and monthly metrics. The only input for analytics. |
+| Goal | `goals`, `goalBudgetItems`, `goalContributions`, `goalAllocations` | Targets, funding and budgets. |
+| Savings allocation | `savingsAllocations` | Indefinite savings without target or deadline. |
+| Investment | `investments`, `investmentValuations`, `investmentDividends` | Holdings, valuation history and dividend dates. |
+| Source checkpoint | `sourceCheckpoints` | Per source and account incremental sync state. |
+
+There is no transaction ledger. Raw message bodies are processed in memory and discarded.
+
+## 4. Accounting model
+
+Every event becomes a `FinancialEventIndexEntry`. `AccountingRules.effectsOf(entry)` is a pure
+function that returns linear deltas: aggregate metrics, account balances, card liabilities, goal
+counters and statement payments. Because the effects are a function of the compact entry alone,
+a correction is `reverse(old entry)` followed by `apply(new entry)` inside one store transaction.
+
+Idempotency: the entry (keyed by its fingerprint) and its effects are written in the same atomic
+transaction, and an entry whose status is `applied` is never applied again.
+
+| Event | Spending | Income | Other effect |
+| --- | --- | --- | --- |
+| Bank debit, card purchase, card fee, card interest | yes | | account balance or card liability |
+| Card refund, bank refund | offsets spending | no | reduces liability or raises balance |
+| Card bill payment | no | | bank balance down, card liability down (once per reconciliation group) |
+| Internal transfer, cash withdrawal | no | no | moves balance between own accounts or to the cash wallet |
+| Investment contribution or withdrawal | no | no | asset movement |
+| Dividend paid to bank | no | yes (investment income) | bank balance up |
+| Dividend reinvested | no | no | holding grows, no cash |
+| Goal or savings contribution | no | no | goal funding up |
+| Expense attributed to a goal | yes (once) | | goal spent up, available funding down |
+| Salary, other income | | yes | bank balance up |
+
+Aggregates are kept per currency. Nothing is converted between currencies.
+
+## 5. Goals
+
+* Cash net = cash contributions - cash withdrawals.
+* Available cash funding = max(0, cash net - goal spending).
+* Funding value = max(cash net, goal spending) + market value of linked investments. Spending
+  that was already paid for the goal keeps counting as progress, otherwise a goal paid for in
+  instalments could never complete.
+* Remaining target = target - funding value. Progress = funding value / target.
+* Remaining budget = target - goal spending.
+* An investment holding is linked by percentage or by units. The fractions of one holding
+  across all goals and savings allocations can never exceed 100 %.
+* Projections use `FV = P(1+r)^n + C[((1+r)^n - 1)/r]` with `r = 0` handled separately. A
+  return is only assumed when the user configured an annual assumption for the goal, and
+  projections are always labelled as such.
+* Status is derived: planning, active, on track, at risk (projected shortfall up to 15 % of
+  target), behind schedule (larger shortfall or deadline passed), completed, paused, cancelled.
+
+## 6. Checkpoint-driven ingestion
+
+```
+load checkpoint -> fetch new content -> filter OTP / non-financial -> parse -> normalise
+-> dedupe -> classify + reconcile -> persist index entry + effects (one transaction per event)
+-> advance checkpoint (only after every outcome is durable)
+```
+
+| Source | Cursor |
+| --- | --- |
+| Gmail | provider history id |
+| IMAP | `UIDVALIDITY:lastUid` |
+| SMS | UTC timestamp + native message id, with an overlap window |
+| Android notifications | event id of pushed notifications |
+| Statement import | file fingerprint + per row fingerprint |
+
+* Duplicates are detected by source reference hash, by transaction reference hash, and across
+  sources by amount, instrument, direction and a short time window.
+* An invalid or expired cursor triggers a bounded resync window; dedupe absorbs the overlap.
+* Malformed financial messages leave a minimal failure marker (no body) that can be retried or
+  marked unsupported.
+* OTP and authentication messages are dropped before parsing and nothing about them is stored.
+
+### Android notification listener limitations
+
+A notification listener only sees notifications posted while it is connected. Notifications
+that arrive while the listener is disabled, the app is force-stopped, or the device restricts
+background work are lost, and Android offers no historical replay. Sparemint therefore treats
+this source as best effort: event ids are deduplicated, the checkpoint records the last
+processed event, and statement import or another source is needed to backfill gaps.
+
+## 7. Data that is never stored
+
+Raw emails, SMS bodies, notification payloads, OTP values and full transaction descriptions.
+The review queue keeps only amount, merchant, date, payment source, suggestion and confidence,
+and an item is deleted as soon as it is reviewed. An optional recent-activity cache (30 items)
+exists for convenience and is never read by calculations.
+
+## 8. Git workflow
+
+`main` is the mainline. Work happens on `feature/*` and `bugfix/*` branches that are merged
+with `--no-ff`, one branch per implementation phase or fix.
