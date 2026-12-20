@@ -29,7 +29,11 @@ void main() {
     test('moves across year boundaries', () {
       expect(Period.addMonths('2026-12', 1), '2027-01');
       expect(Period.addMonths('2026-01', -1), '2025-12');
-      expect(Period.lastMonths('2026-02', 3), ['2025-12', '2026-01', '2026-02']);
+      expect(Period.lastMonths('2026-02', 3), [
+        '2025-12',
+        '2026-01',
+        '2026-02',
+      ]);
       expect(Period.monthsBetween('2025-11', '2026-02'), 3);
     });
 
@@ -37,7 +41,11 @@ void main() {
       expect(Period.daysOfMonth('2028-02'), hasLength(29));
       expect(Period.quarterKey('2026-12'), '2026-Q4');
       expect(Period.previousQuarter('2026-Q1'), '2025-Q4');
-      expect(Period.monthsOfQuarter('2026-Q2'), ['2026-04', '2026-05', '2026-06']);
+      expect(Period.monthsOfQuarter('2026-Q2'), [
+        '2026-04',
+        '2026-05',
+        '2026-06',
+      ]);
     });
   });
 }
