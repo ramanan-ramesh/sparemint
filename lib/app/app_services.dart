@@ -3,6 +3,7 @@ import '../core/id_generator.dart';
 import '../core/storage/collections.dart';
 import '../core/storage/document_store.dart';
 import '../features/accounts/data/accounts_repository.dart';
+import '../features/events/application/aggregate_auditor.dart';
 import '../features/events/application/financial_event_processor.dart';
 import '../features/events/data/aggregate_repository.dart';
 import '../features/events/domain/accounting_rules.dart';
@@ -37,6 +38,7 @@ class AppServices {
       aggregates,
       rules: AccountingRules(reportingOffset: this.localOffset),
     );
+    auditor = AggregateAuditor(store, collections, processor.rules);
     goalRepository = GoalRepository(store, collections);
     investmentRepository = InvestmentRepository(store, collections);
     goals = GoalService(
@@ -116,6 +118,7 @@ class AppServices {
   late final AccountsRepository accounts;
   late final AggregateRepository aggregates;
   late final FinancialEventProcessor processor;
+  late final AggregateAuditor auditor;
   late final GoalRepository goalRepository;
   late final GoalService goals;
   late final InvestmentRepository investmentRepository;

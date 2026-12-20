@@ -65,6 +65,11 @@ a correction is `reverse(old entry)` followed by `apply(new entry)` inside one s
 Idempotency: the entry (keyed by its fingerprint) and its effects are written in the same atomic
 transaction, and an entry whose status is `applied` is never applied again.
 
+Reconciliation check: `AggregateAuditor` recomputes every daily and monthly aggregate from the
+applied index entries with the same rules and reports any stored total that differs. It is
+available under Income and settings and runs in the test suite after reviews, corrections,
+dismissals and re-imports.
+
 | Event | Spending | Income | Other effect |
 | --- | --- | --- | --- |
 | Bank debit, card purchase, card fee, card interest | yes | | account balance or card liability |
@@ -191,3 +196,6 @@ with `--no-ff`, one branch per implementation phase or fix.
   dividends) and insight thresholds are constants that may need tuning with real data.
 * **Reversing investment events.** Corrections reverse aggregates, balances, card liabilities
   and goal counters. Holding state (units, cost basis) is not reversed automatically.
+* **Migration.** No earlier data model existed, so there is nothing to migrate. Checkpoints
+  and failure markers record the parser version that produced them, which is the hook for
+  reprocessing when parsing rules change.

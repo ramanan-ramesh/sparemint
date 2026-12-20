@@ -229,6 +229,23 @@ class ProfileScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              const SectionHeader('Consistency check'),
+              Text(
+                'Recomputes every daily and monthly total from the compact '
+                'event index and compares it with the stored totals.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: () => _checkTotals(context),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('Check totals'),
+                ),
+              ),
               if (data.canLoadSample) ...[
                 const SectionHeader('Explore'),
                 OutlinedButton.icon(
@@ -265,6 +282,36 @@ class ProfileScreen extends StatelessWidget {
     CursorType.notificationEventId => 'last notification id',
     CursorType.fileFingerprint => 'file fingerprint',
   };
+
+  static Future<void> _checkTotals(BuildContext context) async {
+    final services = context.read<AppServices>();
+    final report = await services.auditor.verify();
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          report.isConsistent ? 'Totals are consistent' : 'Differences found',
+        ),
+        content: SingleChildScrollView(
+          child: Text(
+            report.isConsistent
+                ? '${report.eventsChecked} events were recomputed and every '
+                      'daily and monthly total matches.'
+                : '${report.mismatches.length} totals differ from what the '
+                      '${report.eventsChecked} indexed events add up to:\n\n'
+                      '${report.mismatches.take(10).join('\n')}',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
 
   static Future<void> _addRevision(BuildContext context) async {
     final services = context.read<AppServices>();
