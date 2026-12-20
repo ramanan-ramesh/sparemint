@@ -42,7 +42,7 @@ Domain and application code is plain Dart and is tested without widgets.
 
 | Concept | Stored as | Purpose |
 | --- | --- | --- |
-| Financial event | `financialEventIndex` (compact) | Dedupe, reconciliation, correction and reversal. Never a user-facing history. |
+| Financial event | `financialEventIndex` (compact), plus the derived lookups `eventAmountIndex` and `eventSourceReferences` that hold fingerprints only | Dedupe, reconciliation, correction and reversal. Never a user-facing history. |
 | Financial aggregate | `financialAggregates` | Daily and monthly metrics. The only input for analytics. |
 | Goal | `goals`, `goalBudgetItems`, `goalContributions`, `goalAllocations` | Targets, funding and budgets. |
 | Savings allocation | `savingsAllocations` | Indefinite savings without target or deadline. |

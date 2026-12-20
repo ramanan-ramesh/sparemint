@@ -40,11 +40,66 @@ class FinancialEventProcessor {
         : FinancialEventIndexEntry.fromJson(document);
   }
 
-  void put(StoreTransaction tx, FinancialEventIndexEntry entry) => tx.set(
-    _collections.financialEventIndex,
-    entry.eventFingerprint,
-    entry.toJson(),
-  );
+  /// Writes [entry] and keeps the lookup tables in step, so that duplicate
+  /// and reconciliation checks never have to scan the whole index.
+  Future<void> put(StoreTransaction tx, FinancialEventIndexEntry entry) async {
+    tx.set(
+      _collections.financialEventIndex,
+      entry.eventFingerprint,
+      entry.toJson(),
+    );
+    for (final reference in entry.sourceReferenceHashes) {
+      tx.set(_collections.eventSourceReferences, reference, {
+        'event': entry.eventFingerprint,
+      });
+    }
+    final bucketId = _amountBucket(entry.currency, entry.amountMinor);
+    final bucket = await tx.get(_collections.eventAmountIndex, bucketId);
+    final events = stringListFromJson(bucket?['events']);
+    if (!events.contains(entry.eventFingerprint)) {
+      tx.set(_collections.eventAmountIndex, bucketId, {
+        'events': [...events, entry.eventFingerprint],
+      });
+    }
+  }
+
+  static String _amountBucket(String currency, int amountMinor) =>
+      '${currency}_$amountMinor';
+
+  /// Fingerprint of the event a source message was already attached to.
+  Future<String?> eventOfSourceReference(
+    StoreReader reader,
+    String sourceReferenceHash,
+  ) async {
+    final document = await reader.get(
+      _collections.eventSourceReferences,
+      sourceReferenceHash,
+    );
+    return document?['event'] as String?;
+  }
+
+  /// Every indexed event of exactly this amount: the candidates for
+  /// duplicate detection and reconciliation.
+  Future<List<FinancialEventIndexEntry>> sameAmount(
+    StoreReader reader,
+    String currency,
+    int amountMinor,
+  ) async {
+    final bucket = await reader.get(
+      _collections.eventAmountIndex,
+      _amountBucket(currency, amountMinor),
+    );
+    final entries = <FinancialEventIndexEntry>[];
+    for (final fingerprint in stringListFromJson(bucket?['events'])) {
+      final entry = await find(reader, fingerprint);
+      if (entry != null &&
+          entry.amountMinor == amountMinor &&
+          entry.currency == currency) {
+        entries.add(entry);
+      }
+    }
+    return entries;
+  }
 
   /// Applies [entry] unless an entry with the same fingerprint is already
   /// applied. Returns the stored entry.
@@ -63,7 +118,7 @@ class FinancialEventProcessor {
       prepared = await _reconcileCardPayment(tx, prepared);
     }
     await _write(tx, prepared, 1);
-    put(tx, prepared);
+    await put(tx, prepared);
     return prepared;
   }
 
@@ -89,7 +144,7 @@ class FinancialEventProcessor {
       reconciliationGroupId: null,
       appliesToLiability: true,
     );
-    put(tx, updated);
+    await put(tx, updated);
     return updated;
   }
 
@@ -192,7 +247,7 @@ class FinancialEventProcessor {
     final partner = await _findPaymentPartner(tx, entry);
     if (partner != null) {
       final groupId = 'grp-${partner.eventFingerprint}';
-      put(tx, partner.copyWith(reconciliationGroupId: groupId));
+      await put(tx, partner.copyWith(reconciliationGroupId: groupId));
       return entry.copyWith(
         reconciliationGroupId: groupId,
         appliesToLiability: false,
@@ -229,23 +284,19 @@ class FinancialEventProcessor {
     StoreTransaction tx,
     FinancialEventIndexEntry entry,
   ) async {
-    final candidates = await tx.list(
-      _collections.financialEventIndex,
-      where: (document) =>
-          document['id'] != entry.eventFingerprint &&
-          document['eventType'] ==
-              FinancialEventType.creditCardBillPayment.name &&
-          document['processingStatus'] == ProcessingStatus.applied.name &&
-          document['creditCardId'] == entry.creditCardId &&
-          document['amountMinor'] == entry.amountMinor &&
-          document['currency'] == entry.currency &&
-          document['reconciliationGroupId'] == null &&
-          (document['accountId'] == null) != (entry.accountId == null),
-    );
+    final candidates = (await sameAmount(tx, entry.currency, entry.amountMinor))
+        .where(
+          (candidate) =>
+              candidate.eventFingerprint != entry.eventFingerprint &&
+              candidate.eventType == FinancialEventType.creditCardBillPayment &&
+              candidate.isApplied &&
+              candidate.creditCardId == entry.creditCardId &&
+              candidate.reconciliationGroupId == null &&
+              (candidate.accountId == null) != (entry.accountId == null),
+        );
     FinancialEventIndexEntry? best;
     Duration? bestGap;
-    for (final document in candidates) {
-      final candidate = FinancialEventIndexEntry.fromJson(document);
+    for (final candidate in candidates) {
       final gap = candidate.occurredAt.difference(entry.occurredAt).abs();
       if (gap > cardPaymentMatchWindow) continue;
       if (bestGap == null || gap < bestGap) {
@@ -264,17 +315,16 @@ class FinancialEventProcessor {
   ) async {
     final groupId = reversed.reconciliationGroupId;
     if (groupId == null) return;
-    final partners = await tx.list(
-      _collections.financialEventIndex,
-      where: (document) =>
-          document['reconciliationGroupId'] == groupId &&
-          document['id'] != reversed.eventFingerprint,
-    );
-    for (final document in partners) {
-      final partner = FinancialEventIndexEntry.fromJson(document);
+    final partners =
+        (await sameAmount(tx, reversed.currency, reversed.amountMinor)).where(
+          (candidate) =>
+              candidate.reconciliationGroupId == groupId &&
+              candidate.eventFingerprint != reversed.eventFingerprint,
+        );
+    for (final partner in partners) {
       if (!partner.isApplied) continue;
       if (partner.appliesToLiability) {
-        put(tx, partner.copyWith(reconciliationGroupId: null));
+        await put(tx, partner.copyWith(reconciliationGroupId: null));
         continue;
       }
       await _write(tx, partner, -1);
@@ -284,7 +334,7 @@ class FinancialEventProcessor {
         statementId: reversed.statementId,
       );
       await _write(tx, promoted, 1);
-      put(tx, promoted);
+      await put(tx, promoted);
     }
   }
 }

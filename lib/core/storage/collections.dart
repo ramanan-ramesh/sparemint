@@ -12,6 +12,11 @@ class Collections {
 
   String get sourceCheckpoints => _path('sourceCheckpoints');
   String get financialEventIndex => _path('financialEventIndex');
+
+  /// Lookup tables derived from the event index: events by amount and
+  /// events by source reference. They hold fingerprints only.
+  String get eventAmountIndex => _path('eventAmountIndex');
+  String get eventSourceReferences => _path('eventSourceReferences');
   String get financialAggregates => _path('financialAggregates');
   String get pendingReviews => _path('pendingReviews');
   String get processingFailures => _path('processingFailures');
