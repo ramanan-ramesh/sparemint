@@ -34,7 +34,9 @@ class JournaledDocumentStore extends InMemoryDocumentStore {
   Future<void> _load() async {
     final manifest = await _backend.read(_manifestKey);
     if (manifest != null) {
-      for (final collection in List<String>.from(jsonDecode(manifest) as List)) {
+      for (final collection in List<String>.from(
+        jsonDecode(manifest) as List,
+      )) {
         _persistedCollections.add(collection);
         final encoded = await _backend.read(_collectionKey(collection));
         if (encoded == null) continue;
@@ -46,7 +48,8 @@ class JournaledDocumentStore extends InMemoryDocumentStore {
     final journal = await _backend.read(_journalKey);
     if (journal == null) return;
     final ops = [
-      for (final op in jsonDecode(journal) as List) WriteOp.fromJson(op as Json),
+      for (final op in jsonDecode(journal) as List)
+        WriteOp.fromJson(op as Json),
     ];
     applyOps(ops);
     _journal.addAll(ops);

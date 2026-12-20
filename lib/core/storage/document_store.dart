@@ -33,11 +33,8 @@ abstract class DocumentStore implements StoreReader {
 class WriteOp {
   const WriteOp(this.collection, this.id, this.data);
 
-  factory WriteOp.fromJson(Json json) => WriteOp(
-    json['c'] as String,
-    json['i'] as String,
-    json['d'] as String?,
-  );
+  factory WriteOp.fromJson(Json json) =>
+      WriteOp(json['c'] as String, json['i'] as String, json['d'] as String?);
 
   final String collection;
   final String id;

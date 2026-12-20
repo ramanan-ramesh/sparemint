@@ -1,6 +1,7 @@
 import '../../../core/json.dart';
 import '../../../core/storage/collections.dart';
 import '../../../core/storage/document_store.dart';
+import '../../goals/domain/goal_funding_records.dart';
 import '../data/aggregate_repository.dart';
 import '../domain/accounting_rules.dart';
 import '../domain/financial_event_index_entry.dart';
@@ -130,6 +131,44 @@ class FinancialEventProcessor {
           (document[counter.field] as int? ?? 0) + counter.delta * sign;
       tx.set(collection, counter.documentId, document);
     }
+    final record = _contributionRecordOf(entry);
+    if (record != null) {
+      if (sign > 0) {
+        tx.set(_collections.goalContributions, record.id, record.toJson());
+      } else {
+        tx.delete(_collections.goalContributions, record.id);
+      }
+    }
+  }
+
+  /// Savings movements leave a funding-history record on their goal or
+  /// savings allocation for as long as the event is applied.
+  GoalContribution? _contributionRecordOf(FinancialEventIndexEntry entry) {
+    final owner = entry.goalId != null
+        ? FundingOwner.goal(entry.goalId!)
+        : entry.savingsAllocationId != null
+        ? FundingOwner.savings(entry.savingsAllocationId!)
+        : null;
+    final kind = switch (entry.eventType) {
+      FinancialEventType.goalContribution =>
+        GoalContributionKind.cashContribution,
+      FinancialEventType.goalWithdrawal => GoalContributionKind.cashWithdrawal,
+      FinancialEventType.investmentContribution =>
+        GoalContributionKind.investmentContribution,
+      FinancialEventType.investmentWithdrawal =>
+        GoalContributionKind.investmentWithdrawal,
+      _ => null,
+    };
+    if (owner == null || kind == null) return null;
+    return GoalContribution(
+      id: GoalContribution.idForEvent(entry.eventFingerprint),
+      owner: owner,
+      kind: kind,
+      amountMinor: entry.amountMinor,
+      currency: entry.currency,
+      occurredAt: entry.occurredAt,
+      holdingId: entry.investmentId,
+    );
   }
 
   String _collectionOf(CounterTarget target) => switch (target) {

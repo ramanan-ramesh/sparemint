@@ -1,4 +1,5 @@
 import 'package:sparemint/core/clock.dart';
+import 'package:sparemint/core/id_generator.dart';
 import 'package:sparemint/core/storage/collections.dart';
 import 'package:sparemint/core/storage/document_store.dart';
 import 'package:sparemint/core/storage/in_memory_document_store.dart';
@@ -10,6 +11,9 @@ import 'package:sparemint/features/events/data/aggregate_repository.dart';
 import 'package:sparemint/features/events/domain/financial_aggregate.dart';
 import 'package:sparemint/features/events/domain/financial_event_index_entry.dart';
 import 'package:sparemint/features/events/domain/financial_event_type.dart';
+import 'package:sparemint/features/goals/application/goal_service.dart';
+import 'package:sparemint/features/goals/data/goal_repository.dart';
+import 'package:sparemint/features/goals/domain/goal_funding_records.dart';
 
 /// Wires the accounting core against an in-memory store with one bank
 /// account (`bank`, ••1234), a second own account (`bank2`, ••5678) and one
@@ -21,6 +25,15 @@ class AccountingHarness {
     accounts = AccountsRepository(this.store, collections);
     aggregates = AggregateRepository(this.store, collections);
     processor = FinancialEventProcessor(collections, aggregates);
+    goalRepository = GoalRepository(this.store, collections);
+    goals = GoalService(
+      store: this.store,
+      repository: goalRepository,
+      processor: processor,
+      clock: clock,
+      ids: ids,
+      holdings: holdings,
+    );
   }
 
   final DocumentStore store;
@@ -29,6 +42,10 @@ class AccountingHarness {
   late final AccountsRepository accounts;
   late final AggregateRepository aggregates;
   late final FinancialEventProcessor processor;
+  late final GoalRepository goalRepository;
+  late final GoalService goals;
+  final IdGenerator ids = IdGenerator();
+  final FakeHoldings holdings = FakeHoldings();
   int _sequence = 0;
 
   Future<void> seedInstruments() async {
@@ -114,4 +131,28 @@ class AccountingHarness {
   Future<int> outstanding([String cardId = 'card']) async =>
       (await store.get(collections.creditCards, cardId))!['outstandingMinor']
           as int;
+}
+
+/// Stands in for the investment feature when valuing goal allocations.
+class FakeHoldings implements HoldingValueSource {
+  final Map<String, HoldingValue> values = {};
+
+  void put(
+    String id, {
+    required int valueMinor,
+    required int costMinor,
+    double units = 100,
+    String currency = 'INR',
+  }) => values[id] = HoldingValue(
+    holdingId: id,
+    name: id,
+    currency: currency,
+    units: units,
+    currentValueMinor: valueMinor,
+    costBasisMinor: costMinor,
+  );
+
+  @override
+  Future<Map<String, HoldingValue>> holdingValues(StoreReader reader) async =>
+      values;
 }
