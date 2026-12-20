@@ -17,8 +17,8 @@ them existed, so the following decisions were taken:
 | Topic | Decision |
 | --- | --- |
 | Investments | One investment domain (`features/investments`) is built and extended by goals. There is no second investment subsystem. |
-| Persistence | A `DocumentStore` abstraction with Firestore-shaped, user-scoped paths (`users/{userId}/{collection}/{id}`) and atomic transactions. The shipped implementation is local (journaled, on `shared_preferences`). A Firestore-backed store can implement the same interface without touching domain code. |
-| User | A single local user id (`local`) until authentication exists. |
+| Persistence | Cloud Firestore under `users/{uid}/{collection}/{id}`, signed in with Firebase anonymous auth. `DocumentStore` loads the user's collections into memory, runs atomic transactions against that copy and writes each commit through as Firestore batches; Firestore's offline persistence keeps the app working without a connection (§14). |
+| User | The anonymous Firebase Auth user of the installation; its uid scopes every path. |
 | State management | `flutter_bloc` cubits that reload when the store reports a change. |
 | Source connectors | The checkpoint engine and all cursor strategies are implemented against a `MessageSource` interface. Working sources are pasted messages and CSV statement import. Gmail, IMAP, SMS and Android notification connectors need credentials and native code and plug into the same interface. |
 | Intelligence | Only deterministic rules, arithmetic and historical aggregates. No LLM, ML or cloud AI of any kind. |
@@ -197,8 +197,9 @@ principles are opened from the app bar. Review is an inbox: reviewed items leave
 
 ## 12. Open decisions
 
-* **Cloud sync.** There is no Firebase project. A Firestore-backed `DocumentStore` has to map
-  `runTransaction` to Firestore transactions; collection paths already match.
+* **Accounts.** Users are anonymous Firebase users, one per installation (per browser on the
+  web). Linking to a Google or e-mail account, which would allow multi-device use and
+  recovery after reinstalling, is not implemented.
 * **Source connectors.** Gmail (history id), IMAP (UIDVALIDITY and UID), SMS and the Android
   notification listener need OAuth credentials, platform permissions and native code. They
   implement `MessageSource`; the engine, cursor handling and tests exist.
@@ -214,12 +215,8 @@ principles are opened from the app bar. Review is an inbox: reviewed items leave
 * **Migration.** No earlier data model existed, so there is nothing to migrate. Checkpoints
   and failure markers record the parser version that produced them, which is the hook for
   reprocessing when parsing rules change.
-* **Android backup.** The manifest does not set `android:allowBackup`, so Android Auto Backup
-  may copy the preferences file to the user's Google backup. This contradicts the "everything
-  stays on this device" principle shown in the app; set `allowBackup="false"` (or exclude the
-  preferences file) before release if the principle is to hold strictly.
-* **Data management.** There is no export, backup, restore or reset in the app. Starting over
-  means clearing the app's storage (see REQUIREMENTS §6).
+* **Data management.** There is no export, backup, restore or reset in the app (see
+  REQUIREMENTS §6).
 * **Manual entries.** "Add manually" records INR only; other currencies arrive only through
   imports.
 * **Currencies.** Accounts, cards, goals, pots and holdings can be created in INR, USD, EUR or
@@ -239,7 +236,7 @@ app. The product-level summary is REQUIREMENTS §3.
 | D-05 | `AccountingRules.effectsOf` is the single source of truth for what counts as spending and income (§4). | Avoid double counting across cards, transfers and investments. | Card bills, own transfers, cash withdrawals, investments and goal contributions never count as spending; refunds offset spending. |
 | D-06 | Instruments are matched by last 4 digits from the message, never inferred from the bank name. | The instrument is a fact of the source. | Accounts and cards must exist with correct last 4 digits before importing; two instruments with the same digits are ambiguous. |
 | D-07 | User decisions can become user rules that outrank built-in rules. | Review work shrinks over time. | Rules are listed and deletable in Income and settings; deleting a rule does not reprocess past events. |
-| D-08 | Local `JournaledDocumentStore` on `shared_preferences` behind the `DocumentStore` interface, single user `local` (§14). | Works offline on Android, Windows and web without a backend; Firestore can replace it later. | Data is per device (per browser on the web) and is deleted with the app's or site's data. |
+| D-08 | Cloud Firestore (project `sparemint-57320`) with anonymous auth; each user's data lives under `users/{uid}` and security rules allow only that user (§14). | Durable storage with offline support on Android, Windows and web, without a sign-in screen. | Data is per installation (per browser on the web). Clearing app or site data signs the user out and the previous data can no longer be reached. |
 | D-09 | Money is integer minor units per currency; aggregates are per currency; no conversion. | Exact arithmetic, no rate service. | Totals in different currencies are shown separately. Currency of an account, card, goal or holding is fixed at creation. |
 | D-10 | The reporting calendar uses the device's UTC offset captured at start-up (`AppServices.localOffset`). | One consistent calendar for aggregates and message times. | After a time-zone or daylight-saving change, restart the app. Events already recorded keep their day. |
 | D-11 | Comparisons use complete periods only. | A running month compared with a full one gives false alarms. | Month-over-month insights appear only after a month ends. |
@@ -252,16 +249,24 @@ app. The product-level summary is REQUIREMENTS §3.
 
 ### Storage
 
-* `main.dart` opens `JournaledDocumentStore` on `SharedPreferencesBackend` before the first
-  frame. All collections are loaded into memory; reads are served from memory.
-* A commit is appended to the `sparemint/journal` key, then each changed collection is
-  rewritten as one JSON string under `sparemint/c/<collection>` and the journal is cleared.
-  A journal left by an interrupted flush is replayed on the next start (NFR-REL-1).
-* Physical location: Android private `SharedPreferences`; Windows the `shared_preferences`
-  JSON file under the roaming application data folder (company `com.rareapps.sparemint`); web
-  `localStorage` of the origin. The web quota (typically about 5 MB) is the tightest limit.
-* The store is user-scoped (`users/local/...`) so that a later authenticated, synced store
-  keeps the same paths.
+* `main.dart` initialises Firebase (`lib/firebase_options.dart`, generated by
+  `flutterfire configure`), enables Firestore persistence with an unlimited cache, signs in
+  anonymously and opens `DocumentStore` on `Collections(uid).all` before the first frame.
+  All collections are loaded into memory; reads are served from memory.
+* The accounting rules need transactions that query collections and read their own writes,
+  which Firestore client transactions cannot do (and they fail offline). Transactions
+  therefore run one at a time against the in-memory copy and are atomic there (NFR-REL-1).
+* A commit is applied in memory and written as Firestore `WriteBatch`es of at most 500
+  writes without waiting for the server. Each batch is atomic; a commit larger than one batch
+  (only bulk imports) is split into several. Firestore's persistence stores the batches on the
+  device immediately and uploads them when a connection is available; `flush()` waits for
+  the server's acknowledgement.
+* Every batch also rewrites the marker document `users/{uid}/meta/commit`. The next batch is
+  submitted only after the marker shows the previous one in the local cache, because some
+  platform plugins (Android) pass concurrent batches to the native SDK in any order.
+* `firestore.rules` lets a signed-in user read and write `users/{their uid}/**` only.
+* Physical location: the Firestore database (`asia-south1`) and Firestore's local cache on
+  the device (IndexedDB on the web).
 
 ### Time
 

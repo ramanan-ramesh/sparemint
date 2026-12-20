@@ -35,4 +35,34 @@ class Collections {
   String get investmentDividends => _path('investmentDividends');
 
   String get salaryRevisions => _path('salaryRevisions');
+
+  /// Document the store rewrites with every batch so it can tell when the
+  /// batch has reached Firestore's local cache.
+  String get commitMarker => _path('meta/commit');
+
+  /// Every collection above, which is what [DocumentStore.open] loads.
+  List<String> get all => [
+    accounts,
+    creditCards,
+    creditCardStatements,
+    sourceCheckpoints,
+    financialEventIndex,
+    eventAmountIndex,
+    eventSourceReferences,
+    financialAggregates,
+    pendingReviews,
+    processingFailures,
+    recentActivity,
+    merchants,
+    categoryRules,
+    goals,
+    goalBudgetItems,
+    goalContributions,
+    goalAllocations,
+    savingsAllocations,
+    investments,
+    investmentValuations,
+    investmentDividends,
+    salaryRevisions,
+  ];
 }

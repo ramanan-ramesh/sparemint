@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparemint/app/app_services.dart';
 import 'package:sparemint/core/clock.dart';
-import 'package:sparemint/core/storage/in_memory_document_store.dart';
 import 'package:sparemint/features/accounts/domain/bank_account.dart';
 import 'package:sparemint/shared/widgets/store_cubit.dart';
+
+import '../support/test_store.dart';
 
 class _AccountCountCubit extends StoreCubit<int> {
   _AccountCountCubit(super.services);
@@ -22,7 +23,7 @@ class _AccountCountCubit extends StoreCubit<int> {
 void main() {
   test('a burst of commits is followed by one reload, not one each', () async {
     final services = AppServices(
-      store: InMemoryDocumentStore(),
+      store: await openTestStore(),
       clock: FixedClock(DateTime.utc(2026, 12, 20)),
       localOffset: Duration.zero,
     );

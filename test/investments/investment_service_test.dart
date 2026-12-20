@@ -11,6 +11,7 @@ import 'package:sparemint/features/ingestion/domain/message_source.dart';
 import 'package:sparemint/features/investments/application/investment_service.dart';
 import 'package:sparemint/features/investments/domain/investment_holding.dart';
 
+import '../support/test_store.dart';
 import '../support/accounting_harness.dart';
 
 void main() {
@@ -26,7 +27,7 @@ void main() {
       );
 
   setUp(() async {
-    h = AccountingHarness();
+    h = AccountingHarness(await openTestStore());
     await h.seedInstruments();
     // 100 units bought for 1,000 each, now worth 1,200 each.
     fund = await h.investments.createHolding(

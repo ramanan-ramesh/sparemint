@@ -1,7 +1,7 @@
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sparemint/core/storage/in_memory_document_store.dart';
 import 'package:sparemint/features/accounts/domain/bank_account.dart';
 import 'package:sparemint/features/events/domain/financial_aggregate.dart';
 import 'package:sparemint/features/events/domain/financial_event_type.dart';
@@ -13,6 +13,7 @@ import 'package:sparemint/features/ingestion/domain/message_source.dart';
 import 'package:sparemint/features/ingestion/domain/review_models.dart';
 import 'package:sparemint/features/ingestion/domain/source_checkpoint.dart';
 
+import '../support/test_store.dart';
 import '../support/accounting_harness.dart';
 
 void main() {
@@ -34,7 +35,7 @@ void main() {
       (await h.review.inbox()).pending.single;
 
   setUp(() async {
-    h = AccountingHarness();
+    h = AccountingHarness(await openTestStore());
     await h.seedInstruments();
     sms = FakeSource(
       'sms',
@@ -358,10 +359,11 @@ void main() {
   });
 
   group('privacy and failures', () {
-    Iterable<String> storedDocuments() => (h.store as InMemoryDocumentStore)
-        .collections
-        .values
-        .expand((collection) => collection.values);
+    /// Everything written to Firestore.
+    Future<String> stored() async {
+      await h.store.flush();
+      return (h.store.firestore as FakeFirebaseFirestore).dump();
+    }
 
     test('OTP messages leave no trace', () async {
       final outcome = await ingest(
@@ -369,7 +371,7 @@ void main() {
       );
       expect(outcome, IngestionOutcome.excludedOtp);
       expect(await h.indexEntries(), isEmpty);
-      expect(storedDocuments().any((doc) => doc.contains('482913')), isFalse);
+      expect(await stored(), isNot(contains('482913')));
     });
 
     test('message bodies and references are never persisted', () async {
@@ -378,7 +380,7 @@ void main() {
         'No 634512345678). Not you? Call 18002586161',
       );
       await ingest('Your A/c XX1234 has been debited. Contact your branch.');
-      final stored = storedDocuments().join('\n');
+      final persisted = await stored();
       for (final secret in [
         'Not you?',
         '18002586161',
@@ -386,7 +388,7 @@ void main() {
         'greenleaf@icici',
         'Contact your branch',
       ]) {
-        expect(stored.contains(secret), isFalse, reason: secret);
+        expect(persisted.contains(secret), isFalse, reason: secret);
       }
       final pending = jsonEncode((await onlyPending()).toJson());
       expect(pending, contains('Greenleaf'));

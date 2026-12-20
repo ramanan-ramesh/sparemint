@@ -74,7 +74,7 @@ class ReviewScreen extends StatelessWidget {
           if (inbox.recent.isNotEmpty) ...[
             const SectionHeader('Recently processed'),
             Text(
-              'A short convenience list on this device. Tap an entry to fix '
+              'A short convenience list. Tap an entry to fix '
               'its category. Older events live on only in your totals.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,

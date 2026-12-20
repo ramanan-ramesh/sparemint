@@ -223,8 +223,9 @@ class ProfileScreen extends StatelessWidget {
                       'double counting.',
                     ),
                     _Principle(
-                      Icons.phone_android_rounded,
-                      'Everything stays on this device.',
+                      Icons.cloud_sync_rounded,
+                      'Your data is kept in your private Firebase space and '
+                      'works offline.',
                     ),
                   ],
                 ),

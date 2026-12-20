@@ -8,6 +8,7 @@ import 'package:sparemint/features/insights/domain/insight_rules.dart';
 import 'package:sparemint/features/insights/domain/salary.dart';
 import 'package:sparemint/features/investments/domain/investment_holding.dart';
 
+import '../support/test_store.dart';
 import '../support/accounting_harness.dart';
 
 FinancialAggregate month(String period, Map<String, int> metrics) =>
@@ -191,7 +192,7 @@ void main() {
     );
 
     setUp(() async {
-      h = AccountingHarness();
+      h = AccountingHarness(await openTestStore());
       await h.seedInstruments();
       salary = SalaryService(
         store: h.store,

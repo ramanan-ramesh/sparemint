@@ -1,12 +1,11 @@
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sparemint/core/storage/in_memory_document_store.dart';
-import 'package:sparemint/core/storage/journaled_document_store.dart';
-import 'package:sparemint/core/storage/key_value_backend.dart';
 import 'package:sparemint/features/ingestion/application/ingestion_pipeline.dart';
 import 'package:sparemint/features/ingestion/data/push_message_source.dart';
 import 'package:sparemint/features/ingestion/data/statement_import_source.dart';
 import 'package:sparemint/features/ingestion/domain/source_checkpoint.dart';
 
+import '../support/test_store.dart';
 import '../support/accounting_harness.dart';
 
 final DateTime t0 = DateTime.utc(2026, 12, 20, 8);
@@ -19,7 +18,7 @@ void main() {
   late AccountingHarness h;
 
   setUp(() async {
-    h = AccountingHarness();
+    h = AccountingHarness(await openTestStore());
     await h.seedInstruments();
   });
 
@@ -57,19 +56,16 @@ void main() {
   });
 
   test('resumes after an application restart', () async {
-    final backend = MemoryKeyValueBackend();
+    final firestore = FakeFirebaseFirestore();
     final source = FakeSource('gmail')
       ..deliver('m1', purchase(500, 'SWIGGY'), t0);
 
-    final beforeRestart = AccountingHarness(
-      store: await JournaledDocumentStore.open(backend),
-    );
+    final beforeRestart = AccountingHarness(await openTestStore(firestore));
     await beforeRestart.seedInstruments();
     await beforeRestart.sync.sync(source);
+    await beforeRestart.store.flush();
 
-    final afterRestart = AccountingHarness(
-      store: await JournaledDocumentStore.open(backend),
-    );
+    final afterRestart = AccountingHarness(await openTestStore(firestore));
     expect(
       (await afterRestart.ingestion.checkpoint('gmail'))!.cursorValue,
       '1',
@@ -89,8 +85,8 @@ void main() {
   });
 
   test('a failure in the middle of a sync never double counts', () async {
-    final flaky = FlakyStore(InMemoryDocumentStore());
-    h = AccountingHarness(store: flaky);
+    final flaky = FlakyStore(await openTestStore());
+    h = AccountingHarness(flaky);
     await h.seedInstruments();
     final source = FakeSource('gmail')
       ..deliver('m1', purchase(500, 'SWIGGY'), t0)

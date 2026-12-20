@@ -1,0 +1,43 @@
+{
+    "firestore":  {
+                      "rules":  "firestore.rules"
+                  },
+    "emulators":  {
+                      "auth":  {
+                                   "port":  9099
+                               },
+                      "firestore":  {
+                                        "port":  8080
+                                    },
+                      "ui":  {
+                                 "enabled":  false
+                             },
+                      "singleProjectMode":  true
+                  },
+    "flutter":  {
+                    "platforms":  {
+                                      "android":  {
+                                                      "default":  {
+                                                                      "projectId":  "sparemint-57320",
+                                                                      "appId":  "1:51208858173:android:0531e842c8041f0fd49854",
+                                                                      "fileOutput":  "android/app/google-services.json"
+                                                                  }
+                                                  },
+                                      "dart":  {
+                                                   "lib/firebase_options.dart":  {
+                                                                                     "projectId":  "sparemint-57320",
+                                                                                     "configurations":  {
+                                                                                                            "android":  "1:51208858173:android:0531e842c8041f0fd49854",
+                                                                                                            "web":  "1:51208858173:web:7d01cc66605cf12fd49854",
+                                                                                                            "windows":  "1:51208858173:web:2b042d1c10af6941d49854"
+                                                                                                        }
+                                                                                 }
+                                               }
+                                  }
+                },
+    "auth":  {
+                 "providers":  {
+                                   "anonymous":  true
+                               }
+             }
+}

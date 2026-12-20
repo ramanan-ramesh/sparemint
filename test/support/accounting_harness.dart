@@ -1,8 +1,8 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sparemint/core/clock.dart';
 import 'package:sparemint/core/id_generator.dart';
 import 'package:sparemint/core/storage/collections.dart';
 import 'package:sparemint/core/storage/document_store.dart';
-import 'package:sparemint/core/storage/in_memory_document_store.dart';
 import 'package:sparemint/features/accounts/data/accounts_repository.dart';
 import 'package:sparemint/features/accounts/domain/bank_account.dart';
 import 'package:sparemint/features/accounts/domain/credit_card.dart';
@@ -24,21 +24,20 @@ import 'package:sparemint/features/ingestion/domain/source_checkpoint.dart';
 import 'package:sparemint/features/investments/application/investment_service.dart';
 import 'package:sparemint/features/investments/data/investment_repository.dart';
 
-/// Wires the application services against an in-memory store with one bank
+/// Wires the application services against [store] with one bank
 /// account (`bank`, ••1234), a second own account (`bank2`, ••5678) and one
 /// credit card (`card`, ••4321). Message dates are read as UTC.
 class AccountingHarness {
-  AccountingHarness({DocumentStore? store, DateTime? now})
-    : store = store ?? InMemoryDocumentStore(),
-      clock = FixedClock(now ?? DateTime.utc(2026, 12, 20, 10)) {
-    accounts = AccountsRepository(this.store, collections);
-    aggregates = AggregateRepository(this.store, collections);
+  AccountingHarness(this.store, {DateTime? now})
+    : clock = FixedClock(now ?? DateTime.utc(2026, 12, 20, 10)) {
+    accounts = AccountsRepository(store, collections);
+    aggregates = AggregateRepository(store, collections);
     processor = FinancialEventProcessor(collections, aggregates);
-    goalRepository = GoalRepository(this.store, collections);
-    investmentRepository = InvestmentRepository(this.store, collections);
+    goalRepository = GoalRepository(store, collections);
+    investmentRepository = InvestmentRepository(store, collections);
     holdings.fallback = investmentRepository;
     investments = InvestmentService(
-      store: this.store,
+      store: store,
       repository: investmentRepository,
       goals: goalRepository,
       aggregates: aggregates,
@@ -47,16 +46,16 @@ class AccountingHarness {
       ids: ids,
     );
     goals = GoalService(
-      store: this.store,
+      store: store,
       repository: goalRepository,
       processor: processor,
       clock: clock,
       ids: ids,
       holdings: holdings,
     );
-    ingestion = IngestionRepository(this.store, collections);
+    ingestion = IngestionRepository(store, collections);
     pipeline = IngestionPipeline(
-      store: this.store,
+      store: store,
       accounts: accounts,
       repository: ingestion,
       processor: processor,
@@ -70,7 +69,7 @@ class AccountingHarness {
       userId: collections.userId,
     );
     review = ReviewService(
-      store: this.store,
+      store: store,
       repository: ingestion,
       accounts: accounts,
       processor: processor,
@@ -84,7 +83,7 @@ class AccountingHarness {
 
   final DocumentStore store;
   final FixedClock clock;
-  final Collections collections = const Collections('test');
+  final Collections collections = const Collections('local');
   final IdGenerator ids = IdGenerator();
   final FakeHoldings holdings = FakeHoldings();
   late final AccountsRepository accounts;
@@ -309,11 +308,17 @@ class FakeSource extends MessageSource {
 class FlakyStore implements DocumentStore {
   FlakyStore(this.inner);
 
-  final InMemoryDocumentStore inner;
+  final DocumentStore inner;
   int? failAfter;
 
   @override
+  FirebaseFirestore get firestore => inner.firestore;
+
+  @override
   Stream<Set<String>> get changes => inner.changes;
+
+  @override
+  Future<void> flush() => inner.flush();
 
   @override
   Future<Map<String, dynamic>?> get(String collection, String id) =>

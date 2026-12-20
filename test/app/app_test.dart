@@ -4,11 +4,12 @@ import 'package:sparemint/app/app.dart';
 import 'package:sparemint/app/app_services.dart';
 import 'package:sparemint/app/sample_data.dart';
 import 'package:sparemint/core/clock.dart';
-import 'package:sparemint/core/storage/in_memory_document_store.dart';
 import 'package:sparemint/features/ingestion/presentation/review_screen.dart';
 
-AppServices newServices() => AppServices(
-  store: InMemoryDocumentStore(),
+import '../support/test_store.dart';
+
+Future<AppServices> newServices() async => AppServices(
+  store: await openTestStore(),
   clock: FixedClock(DateTime.utc(2026, 12, 20, 10)),
   localOffset: Duration.zero,
 );
@@ -37,7 +38,7 @@ void main() {
   testWidgets('an empty app shows the five destinations and a welcome', (
     tester,
   ) async {
-    await tester.pumpWidget(SparemintApp(services: newServices()));
+    await tester.pumpWidget(SparemintApp(services: await newServices()));
     await tester.pumpAndSettle();
 
     for (final label in ['Home', 'Review', 'Goals', 'Insights', 'Accounts']) {
@@ -59,7 +60,7 @@ void main() {
   });
 
   testWidgets('every destination renders the sample data', (tester) async {
-    final services = newServices();
+    final services = await newServices();
     await tester.runAsync(() => SampleData.load(services));
     await tester.pumpWidget(SparemintApp(services: services));
     await tester.pumpAndSettle();
@@ -97,7 +98,7 @@ void main() {
   testWidgets('categorising a pending item removes it from the inbox', (
     tester,
   ) async {
-    final services = newServices();
+    final services = await newServices();
     await tester.runAsync(() => SampleData.load(services));
     await tester.pumpWidget(SparemintApp(services: services));
     await tester.pumpAndSettle();
@@ -125,7 +126,7 @@ void main() {
   testWidgets('profile shows salary history and privacy principles', (
     tester,
   ) async {
-    final services = newServices();
+    final services = await newServices();
     await tester.runAsync(() => SampleData.load(services));
     await tester.pumpWidget(SparemintApp(services: services));
     await tester.pumpAndSettle();
@@ -139,7 +140,7 @@ void main() {
   testWidgets('a goal can be created and funded through the forms', (
     tester,
   ) async {
-    final services = newServices();
+    final services = await newServices();
     await tester.pumpWidget(SparemintApp(services: services));
     await tester.pumpAndSettle();
     await openTab(tester, 'Goals');

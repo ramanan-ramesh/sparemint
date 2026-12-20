@@ -3,13 +3,14 @@ import 'package:sparemint/features/accounts/domain/credit_card.dart';
 import 'package:sparemint/features/events/domain/financial_aggregate.dart';
 import 'package:sparemint/features/events/domain/financial_event_type.dart';
 
+import '../support/test_store.dart';
 import '../support/accounting_harness.dart';
 
 void main() {
   late AccountingHarness h;
 
   setUp(() async {
-    h = AccountingHarness();
+    h = AccountingHarness(await openTestStore());
     await h.seedInstruments();
   });
 

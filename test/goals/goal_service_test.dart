@@ -6,6 +6,7 @@ import 'package:sparemint/features/goals/domain/financial_goal.dart';
 import 'package:sparemint/features/goals/domain/goal_funding_records.dart';
 import 'package:sparemint/features/goals/domain/goal_status.dart';
 
+import '../support/test_store.dart';
 import '../support/accounting_harness.dart';
 
 void main() {
@@ -20,7 +21,7 @@ void main() {
   final throwsValidation = throwsA(isA<GoalValidationException>());
 
   setUp(() async {
-    h = AccountingHarness();
+    h = AccountingHarness(await openTestStore());
     await h.seedInstruments();
     trip = await h.goals.createGoal(
       name: 'Japan trip',

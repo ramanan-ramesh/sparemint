@@ -1,8 +1,9 @@
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparemint/app/app_services.dart';
 import 'package:sparemint/app/sample_data.dart';
 import 'package:sparemint/core/clock.dart';
-import 'package:sparemint/core/storage/in_memory_document_store.dart';
+import 'package:sparemint/core/storage/document_store.dart';
 import 'package:sparemint/features/accounts/domain/credit_card.dart';
 import 'package:sparemint/features/events/domain/financial_aggregate.dart';
 import 'package:sparemint/features/events/domain/financial_event_index_entry.dart';
@@ -11,12 +12,14 @@ import 'package:sparemint/features/goals/domain/goal_status.dart';
 import 'package:sparemint/features/ingestion/domain/review_models.dart';
 import 'package:sparemint/features/insights/domain/insight_rules.dart';
 
+import '../support/test_store.dart';
+
 void main() {
-  late InMemoryDocumentStore store;
+  late DocumentStore store;
   late AppServices services;
 
   setUp(() async {
-    store = InMemoryDocumentStore();
+    store = await openTestStore();
     services = AppServices(
       store: store,
       clock: FixedClock(DateTime.utc(2026, 12, 20, 10)),
@@ -106,9 +109,8 @@ void main() {
       ],
     );
     expect(inbox.failures.single.reason, 'amount_not_found');
-    final stored = store.collections.values
-        .expand((collection) => collection.values)
-        .join();
+    await store.flush();
+    final stored = (store.firestore as FakeFirebaseFirestore).dump();
     expect(stored.contains('482913'), isFalse, reason: 'OTP never stored');
     expect(stored.contains('Contact your branch'), isFalse);
   });

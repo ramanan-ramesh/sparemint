@@ -19,7 +19,8 @@ questions:
 4. Do my bank accounts and credit cards reconcile (balances, card dues, payments)?
 
 It does this from bank, card and UPI alerts and statements, **without keeping a transaction
-ledger** and **without any AI, machine learning or cloud service**.
+ledger** and **without any AI or machine learning**. Data is kept in Cloud Firestore and the
+app works offline.
 
 ### 1.1 In scope for version 1.0
 
@@ -36,7 +37,7 @@ ledger** and **without any AI, machine learning or cloud service**.
 | --- | --- |
 | Automatic reading of SMS, e-mail (Gmail, IMAP) or Android notifications | Alerts must be pasted. The engine is ready for these sources (see ARCHITECTURE §12). |
 | File picker for statements | The CSV text is pasted into a text field. |
-| Accounts, sign-in, multi-device sync, cloud backup | Data exists only in the app's storage on one device. |
+| Sign-in with a named account, multi-device sync | Each installation has its own anonymous user; its data cannot be opened on another device. |
 | Export, backup, restore, delete-all | Not available in the app; see §6. |
 | Currency conversion | Totals are shown per currency and never combined. |
 | A list of all past transactions | Only the 30 most recent items and aggregated totals are visible. |
@@ -44,12 +45,13 @@ ledger** and **without any AI, machine learning or cloud service**.
 
 ## 2. Users and platforms
 
-* **R-PLAT-1** One user per installation. There is no sign-in; all data belongs to the local
-  user `local`.
+* **R-PLAT-1** One user per installation. There is no sign-in screen; the app signs in
+  anonymously with Firebase and all data belongs to that user.
 * **R-PLAT-2** The app must run on Android, Windows and in a web browser from one code base.
 * **R-PLAT-3** The layout must adapt to the window: a bottom navigation bar below 840 logical
   pixels of width, a navigation rail from 840 pixels.
-* **R-PLAT-4** The app must work fully offline. It makes no network requests.
+* **R-PLAT-4** The app must keep working offline after its first start. Changes made offline
+  are uploaded when a connection is back. The first start needs a connection to sign in.
 
 ## 3. Product decisions that affect usage
 
@@ -67,7 +69,7 @@ record is in ARCHITECTURE §13.
 | P-7 | Transfers between own accounts, investments and goal contributions are not spending | They move money; income, spending and savings rate are unaffected. | Correct savings rate. | D-05 |
 | P-8 | Accounts must be set up before importing | Alerts are matched to accounts and cards by their **last four digits**. Without a match the event goes to Review marked "not linked". | Instrument is a fact from the source, never guessed. | D-06 |
 | P-9 | Remembered decisions | Categorising a payee with "Remember" on creates a rule that decides the same payee automatically in future. Rules are listed and can be deleted in Income and settings. Deleting a rule does not change past totals. | Less review work over time. | D-07 |
-| P-10 | Local-only storage | Data stays in the app's storage on the device (browser storage on the web). Uninstalling the app, clearing app data or clearing site data deletes everything. | No cloud service in scope. | D-08 |
+| P-10 | Private cloud storage | Data is stored in Cloud Firestore under the installation's anonymous user, readable only by that user, with a copy on the device for offline use. Uninstalling the app, clearing app data or clearing site data loses access to it. | Durable storage on all platforms without a sign-in screen. | D-08 |
 | P-11 | One currency per account, no conversion | An account, card, goal or holding has a fixed currency chosen at creation. Totals are kept per currency. Manual entries are in INR. | Conversion needs rates and a service. | D-09 |
 | P-12 | Dates follow the device's UTC offset at start-up | Days, months and message times use the offset the device had when the app started. After travelling or a daylight-saving change, restart the app. | Single, predictable reporting calendar. | D-10 |
 | P-13 | Complete periods only for comparisons | Month and quarter comparisons start once a period is over; the running month is never compared with a full one. | Avoid misleading early alarms. | D-11 |
@@ -250,9 +252,9 @@ record is in ARCHITECTURE §13.
 | ID | Requirement |
 | --- | --- |
 | NFR-PRIV-1 | Message bodies, OTPs, notification payloads and full descriptions must never be written to storage. |
-| NFR-PRIV-2 | No data leaves the device through the app. The app declares no network use. |
+| NFR-PRIV-2 | Data leaves the device only to the user's own Firestore documents (`users/{uid}`), which security rules restrict to that user. |
 | NFR-DET-1 | The same input must always produce the same classification, totals and insights. |
-| NFR-REL-1 | Every change is one atomic transaction. After a crash or power loss the app must show either the state before or after the last change, never a mix (write-ahead journal). |
+| NFR-REL-1 | Every change is one atomic transaction: other screens see either the state before or after it, never a mix. It is written to Firestore as one batch (bulk imports above 500 writes as several). |
 | NFR-REL-2 | Importing the same content any number of times must give the same totals. |
 | NFR-REL-3 | All state must survive an app restart. |
 | NFR-ACC-1 | Money is stored as integer minor units (paise, cents). INR is grouped the Indian way (1,00,000). Derived figures may be shown in whole units. |
@@ -261,20 +263,16 @@ record is in ARCHITECTURE §13.
 
 ## 6. Important technical facts for users
 
-* **Where data lives.** Everything is stored through `shared_preferences` under the
-  `sparemint/` keys:
-  * Android: the app's private preferences file. It is removed by *Clear data* or uninstall.
-    The manifest does not opt out of Android Auto Backup, so Android may include it in the
-    device's Google backup (see ARCHITECTURE §12).
-  * Windows: a JSON file in the user's roaming application data folder for the app.
-  * Web: the browser's `localStorage` for the site's origin. It is per browser and per
-    profile, is lost when site data is cleared, and is not shared with private windows.
-* **Starting over.** There is no in-app reset. Clear the app's data (Android), delete the
-  preferences file (Windows) or clear the site data (web).
-* **Size.** The whole store is loaded into memory at start-up and each changed collection is
-  rewritten on save. Because only totals and a compact index are kept, years of normal use
-  stay small, but the web's `localStorage` limit (typically about 5 MB per origin) is the
-  tightest bound.
+* **Where data lives.** Everything is stored in Cloud Firestore (project `sparemint-57320`,
+  region `asia-south1`) under `users/{uid}`, where `uid` is the anonymous Firebase user the
+  app created on first start. Firestore also keeps a copy on the device (IndexedDB on the
+  web), so the app works offline and uploads changes later.
+* **Starting over.** There is no in-app reset. Clearing the app's data (Android), the
+  Firebase data in the app data folder (Windows) or the site data (web) signs the user out;
+  the next start creates a new, empty user. The old data stays in Firestore but can no
+  longer be reached from the app.
+* **Size.** The whole store is loaded into memory at start-up. Because only totals and a
+  compact index are kept, years of normal use stay small.
 * **Matching depends on last 4 digits.** Enter the last 4 digits exactly as shown in alerts.
   Two accounts with the same last 4 digits cannot be told apart.
 * **Paste one message per paragraph.** Without an empty line between alerts, two alerts are
@@ -299,6 +297,6 @@ record is in ARCHITECTURE §13.
 | Goal funding, budgets, withdrawals, links, deletion | `test/goals/goal_service_test.dart` |
 | Investments, dividends, allocations | `test/investments/investment_service_test.dart` |
 | Insights, complete periods, salary history | `test/insights/insights_test.dart` |
-| Store transactions, journal recovery | `test/core/document_store_test.dart` |
+| Store transactions, Firestore write-through | `test/core/document_store_test.dart`, `integration_test/firestore_test.dart` |
 | Money and periods | `test/core/money_period_test.dart` |
 | App shell, forms, sample data, restart, reload coalescing | `test/app/*_test.dart` |
