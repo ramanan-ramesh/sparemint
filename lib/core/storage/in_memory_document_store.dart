@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import '../json.dart';
@@ -9,7 +10,12 @@ class InMemoryDocumentStore implements DocumentStore {
   final Map<String, Map<String, String>> collections = {};
   final StreamController<Set<String>> _changes =
       StreamController<Set<String>>.broadcast();
-  Future<void> _tail = Future<void>.value();
+
+  /// Transactions waiting for their turn. The lock is handed from one
+  /// transaction straight to the next, so no future outlives a transaction
+  /// and the store does not depend on the zone it was created in.
+  final Queue<Completer<void>> _waiting = Queue<Completer<void>>();
+  bool _busy = false;
 
   @override
   Stream<Set<String>> get changes => _changes.stream;
@@ -34,25 +40,32 @@ class InMemoryDocumentStore implements DocumentStore {
   @override
   Future<T> runTransaction<T>(
     Future<T> Function(StoreTransaction transaction) body,
-  ) {
-    final completer = Completer<T>();
-    _tail = _tail.then((_) async {
-      try {
-        final transaction = _BufferedTransaction(this);
-        final result = await body(transaction);
-        final ops = transaction.ops;
-        if (ops.isNotEmpty) {
-          await beforeApply(ops);
-          applyOps(ops);
-          _changes.add({for (final op in ops) op.collection});
-          await afterApply(ops);
-        }
-        completer.complete(result);
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
+  ) async {
+    if (_busy) {
+      final turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future;
+    } else {
+      _busy = true;
+    }
+    try {
+      final transaction = _BufferedTransaction(this);
+      final result = await body(transaction);
+      final ops = transaction.ops;
+      if (ops.isNotEmpty) {
+        await beforeApply(ops);
+        applyOps(ops);
+        _changes.add({for (final op in ops) op.collection});
+        await afterApply(ops);
       }
-    });
-    return completer.future;
+      return result;
+    } finally {
+      if (_waiting.isEmpty) {
+        _busy = false;
+      } else {
+        _waiting.removeFirst().complete();
+      }
+    }
   }
 
   /// Hook for durable stores. Throwing here aborts the commit.

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparemint/core/storage/in_memory_document_store.dart';
 import 'package:sparemint/core/storage/journaled_document_store.dart';
@@ -45,6 +47,35 @@ void main() {
       await store.runTransaction((tx) async => tx.set('a', '1', {'value': 1}));
       (await store.get('a', '1'))!['value'] = 99;
       expect((await store.get('a', '1'))!['value'], 1);
+    });
+
+    test('works in a different zone than the one it was created in', () async {
+      // Microtasks of this zone never run, like a fake-async zone that is
+      // not being pumped.
+      final store = runZoned(
+        InMemoryDocumentStore.new,
+        zoneSpecification: ZoneSpecification(
+          scheduleMicrotask: (self, parent, zone, callback) {},
+        ),
+      );
+      await store
+          .runTransaction((tx) async => tx.set('a', '1', {'value': 1}))
+          .timeout(const Duration(seconds: 2));
+      expect((await store.get('a', '1'))!['value'], 1);
+    });
+
+    test('a failed transaction releases the lock for the next one', () async {
+      final store = InMemoryDocumentStore();
+      final failing = store.runTransaction<void>((tx) async {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        throw StateError('boom');
+      });
+      final next = store.runTransaction(
+        (tx) async => tx.set('a', '1', {'value': 1}),
+      );
+      await expectLater(failing, throwsStateError);
+      await next;
+      expect(await store.list('a'), hasLength(1));
     });
   });
 
