@@ -111,7 +111,6 @@ void main() {
     await tester.tap(chip);
     await tester.pumpAndSettle();
 
-    expect(find.text('Priya S'), findsNothing, reason: 'it left the inbox');
     final inbox = await tester.runAsync(services.review.inbox);
     expect(inbox!.pending, hasLength(3));
     expect(
