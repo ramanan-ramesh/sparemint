@@ -2,7 +2,7 @@
 # Lands a feature/*, bugfix/*, docs/* or chore/* branch on main as exactly one
 # squash commit. The branch itself is left untouched, so its individual commits
 # stay available; the squash commit records the branch name, the list of its
-# commits and the tip it was squashed from.
+# commits, the tip it was squashed from and the branch's Co-authored-by trailers.
 #
 # Usage (after the one-time setup in CONTRIBUTING.md):
 #   git switch main
@@ -50,9 +50,10 @@ msg=$(git rev-parse --git-path SPAREMINT_SQUASH_MSG)
   printf '%s\n\nSquash-merge of %s (%s commit%s):\n\n' "$subject" "$branch" "$count" "$plural"
   git log --no-merges --reverse --format='* %h %s' "main..$branch"
   printf '\nSquashed-branch: %s\nSquashed-tip: %s\n' "$branch" "$tip"
+  git log --no-merges --format='%(trailers:key=Co-authored-by,unfold)' "main..$branch" | grep . | sort -u || true
 } >"$msg"
 
-git merge --squash --quiet "$branch"
+git merge --squash --quiet "$branch" >/dev/null
 if ! git commit --quiet --no-edit -F "$msg"; then
   rm -f "$msg"
   die "commit failed; the squashed changes are still staged on main"

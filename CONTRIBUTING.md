@@ -17,7 +17,8 @@
 * Commits on a branch follow [Conventional Commits](https://www.conventionalcommits.org/)
   (`feat(goals): ...`, `fix(review): ...`) and can be as granular as useful.
 * **Branches are kept after they land.** The squash commit on `main` records the branch name
-  (`Squashed-branch:`), its tip (`Squashed-tip:`) and the list of its commits, so the detailed
+  (`Squashed-branch:`), its tip (`Squashed-tip:`), the list of its commits and their
+  `Co-authored-by:` trailers, so the detailed
   history of every feature and bug fix stays available with `git log <branch>`.
 * Branches are never deleted and never rewritten after they land.
 
