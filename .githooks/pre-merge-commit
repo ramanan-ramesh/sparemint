@@ -1,0 +1,5 @@
+#!/bin/sh
+# main has a linear history: a merge commit is never created on it.
+[ "$(git symbolic-ref --short -q HEAD)" = main ] || exit 0
+echo "error: merge commits are not allowed on main; land the branch with 'git squash-merge <branch>'" >&2
+exit 1

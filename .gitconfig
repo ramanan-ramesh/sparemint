@@ -1,0 +1,6 @@
+# Repository git settings. Enable once per clone with:
+#   git config --local include.path ../.gitconfig
+[core]
+	hooksPath = .githooks
+[alias]
+	squash-merge = "!sh tool/git/squash-merge.sh"

@@ -1,0 +1,8 @@
+#!/bin/sh
+# A squash commit on main names the branch it came from.
+[ "$(git symbolic-ref --short -q HEAD)" = main ] || exit 0
+
+if ! grep -q '^Squashed-branch: ' "$1"; then
+  echo "error: commits on main must be created with 'git squash-merge <branch>' (missing Squashed-branch trailer)" >&2
+  exit 1
+fi

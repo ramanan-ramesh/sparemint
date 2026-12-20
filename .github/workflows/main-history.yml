@@ -1,0 +1,29 @@
+name: main history
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  linear-squash-history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Branch follows the naming convention
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          case "$HEAD_REF" in
+            feature/* | bugfix/* | docs/* | chore/*) ;;
+            *) echo "::error::Branch '$HEAD_REF' must be named feature/*, bugfix/*, docs/* or chore/*"; exit 1 ;;
+          esac
+
+      - name: main is linear and contains only squash commits
+        if: github.event_name == 'push'
+        run: sh tool/git/check-main-history.sh "$GITHUB_SHA"

@@ -1,0 +1,14 @@
+#!/bin/sh
+# On main only squash commits are allowed: no merge commits (including merges
+# that stopped on conflicts) and no direct commits.
+[ "$(git symbolic-ref --short -q HEAD)" = main ] || exit 0
+
+if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+  echo "error: merge commits are not allowed on main; run 'git merge --abort' and use 'git squash-merge <branch>'" >&2
+  exit 1
+fi
+
+if [ ! -f "$(git rev-parse --git-path SQUASH_MSG)" ]; then
+  echo "error: direct commits on main are not allowed; commit on a feature/* or bugfix/* branch and land it with 'git squash-merge <branch>'" >&2
+  exit 1
+fi
