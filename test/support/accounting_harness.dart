@@ -21,6 +21,8 @@ import 'package:sparemint/features/ingestion/data/ingestion_repository.dart';
 import 'package:sparemint/features/ingestion/domain/financial_message_parser.dart';
 import 'package:sparemint/features/ingestion/domain/message_source.dart';
 import 'package:sparemint/features/ingestion/domain/source_checkpoint.dart';
+import 'package:sparemint/features/investments/application/investment_service.dart';
+import 'package:sparemint/features/investments/data/investment_repository.dart';
 
 /// Wires the application services against an in-memory store with one bank
 /// account (`bank`, ••1234), a second own account (`bank2`, ••5678) and one
@@ -33,6 +35,17 @@ class AccountingHarness {
     aggregates = AggregateRepository(this.store, collections);
     processor = FinancialEventProcessor(collections, aggregates);
     goalRepository = GoalRepository(this.store, collections);
+    investmentRepository = InvestmentRepository(this.store, collections);
+    holdings.fallback = investmentRepository;
+    investments = InvestmentService(
+      store: this.store,
+      repository: investmentRepository,
+      goals: goalRepository,
+      aggregates: aggregates,
+      processor: processor,
+      clock: clock,
+      ids: ids,
+    );
     goals = GoalService(
       store: this.store,
       repository: goalRepository,
@@ -65,6 +78,7 @@ class AccountingHarness {
       clock: clock,
       ids: ids,
       sourceLookup: sync.source,
+      investments: investments,
     );
   }
 
@@ -78,6 +92,8 @@ class AccountingHarness {
   late final FinancialEventProcessor processor;
   late final GoalRepository goalRepository;
   late final GoalService goals;
+  late final InvestmentRepository investmentRepository;
+  late final InvestmentService investments;
   late final IngestionRepository ingestion;
   late final IngestionPipeline pipeline;
   late final SyncEngine sync;
@@ -174,9 +190,11 @@ class AccountingHarness {
       )).map(FinancialEventIndexEntry.fromJson).toList();
 }
 
-/// Stands in for the investment feature when valuing goal allocations.
+/// Holding values for goals: real holdings from [fallback], overridden by
+/// the fixed [values] a test puts in.
 class FakeHoldings implements HoldingValueSource {
   final Map<String, HoldingValue> values = {};
+  HoldingValueSource? fallback;
 
   void put(
     String id, {
@@ -194,8 +212,10 @@ class FakeHoldings implements HoldingValueSource {
   );
 
   @override
-  Future<Map<String, HoldingValue>> holdingValues(StoreReader reader) async =>
-      values;
+  Future<Map<String, HoldingValue>> holdingValues(StoreReader reader) async => {
+    ...?await fallback?.holdingValues(reader),
+    ...values,
+  };
 }
 
 /// A scriptable source. Depending on [cursorType] it behaves like a
