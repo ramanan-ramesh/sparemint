@@ -32,8 +32,10 @@ flutter run -d windows        # or: -d chrome, or an Android device
 ```
 
 An empty app offers **Try with sample data**, which feeds four months of activity through the
-real ingestion pipeline. To import your own data, add your accounts under **Accounts**, then
-use **Review → Paste messages** or **Import statement**.
+real ingestion pipeline. To import your own data, add your accounts under **Accounts** (with
+the last 4 digits shown in your alerts), then use **Review → Paste messages** (one alert per
+paragraph) or **Import statement** (pasted CSV). Data is stored only on the device; see
+[docs/REQUIREMENTS.md §6](docs/REQUIREMENTS.md#6-important-technical-facts-for-users).
 
 ## Test
 
@@ -48,6 +50,10 @@ multiple sources), reconciliation, investments and insights.
 
 ## Documentation
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the accounting model, the checkpoint
-pipeline, what is and is not stored, and the open decisions (cloud sync and live source
-connectors are not part of this version).
+* [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md): what the app must do, the product decisions
+  that shape how it is used, and technical facts users need (where data lives, CSV format,
+  date handling, limits).
+* [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the accounting model, the checkpoint
+  pipeline, what is and is not stored, decision records, runtime and storage details, and the
+  open decisions (cloud sync and live source connectors are not part of this version).
+* [CONTRIBUTING.md](CONTRIBUTING.md): branch naming and the squash-only, linear `main`.

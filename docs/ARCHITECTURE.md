@@ -3,7 +3,10 @@
 Sparemint is a personal finance companion covering expenses, income, goals, savings,
 investments and source reconciliation. This document is the implementation proposal for the
 "Goals, Savings, Investments and Checkpoint-Driven Expense Tracking" amendment and the
-reference for how the code is organised.
+reference for how the code is organised. What the app must do, and what users need to know to
+use it, is specified in [REQUIREMENTS.md](REQUIREMENTS.md); the decisions behind the
+user-facing behaviour are recorded in section 13 and the runtime facts that affect usage in
+section 14.
 
 ## 1. Starting point and assumptions
 
@@ -177,8 +180,20 @@ principles are opened from the app bar. Review is an inbox: reviewed items leave
 
 ## 11. Git workflow
 
-`main` is the mainline. Work happens on `feature/*` and `bugfix/*` branches that are merged
-with `--no-ff`, one branch per implementation phase or fix.
+* `main` has a linear history in which every commit after the scaffold is one squash commit
+  of a `feature/*`, `bugfix/*`, `docs/*` or `chore/*` branch. There are no merge commits and
+  no direct commits on `main`.
+* Branches are landed with `git squash-merge <branch>` after they contain the latest `main`.
+  The squash commit lists the branch's commits and carries `Squashed-branch:` and
+  `Squashed-tip:` trailers. Branches are kept, so their individual commits remain the
+  detailed history of each feature and fix.
+* Versioned hooks (`.githooks`, enabled through `.gitconfig`), `tool/git/check-main-history.sh`
+  and the `main history` CI workflow enforce this. On GitHub, squash merging only and a
+  "require linear history" rule on `main` complete it.
+* `main` originally used `--no-ff` merges; it was rewritten once into squash commits with
+  identical trees. The original graph is kept in the tag `archive/main-merge-history`.
+
+[CONTRIBUTING.md](../CONTRIBUTING.md) has the commands and the full list of checks.
 
 ## 12. Open decisions
 
@@ -199,3 +214,80 @@ with `--no-ff`, one branch per implementation phase or fix.
 * **Migration.** No earlier data model existed, so there is nothing to migrate. Checkpoints
   and failure markers record the parser version that produced them, which is the hook for
   reprocessing when parsing rules change.
+* **Android backup.** The manifest does not set `android:allowBackup`, so Android Auto Backup
+  may copy the preferences file to the user's Google backup. This contradicts the "everything
+  stays on this device" principle shown in the app; set `allowBackup="false"` (or exclude the
+  preferences file) before release if the principle is to hold strictly.
+* **Data management.** There is no export, backup, restore or reset in the app. Starting over
+  means clearing the app's storage (see REQUIREMENTS §6).
+* **Manual entries.** "Add manually" records INR only; other currencies arrive only through
+  imports.
+* **Currencies.** Accounts, cards, goals, pots and holdings can be created in INR, USD, EUR or
+  GBP. The parser also reads AED and SGD amounts, which then have no matching account.
+
+## 13. Decision records
+
+Each record states the decision, why it was taken and what it means for someone using the
+app. The product-level summary is REQUIREMENTS §3.
+
+| ID | Decision | Rationale | Consequence for usage |
+| --- | --- | --- | --- |
+| D-01 | No transaction ledger: events are kept as compact `FinancialEventIndexEntry` fingerprints and daily and monthly `FinancialAggregate`s (§3). | Privacy and bounded storage; every analytic needs only totals. | No list of past transactions. Charts, categories and insights are the history; only the last 30 items can be corrected. |
+| D-02 | Raw message text is processed in memory and discarded; failures keep a marker without text (§6, §7). | Messages contain personal data and OTPs. | A failed message can be retried only while the pasted text is still in memory (50 most recent pasted messages, until the app closes). |
+| D-03 | Classification, categorisation and insights are explicit rules (`FinancialMessageParser`, `Categorizer`, `EventClassifier`, `InsightRules`). | Explainable, testable, offline, no service. | Every result shows its rule. Unknown formats and payees are never guessed. |
+| D-04 | An event is applied automatically only when every rule was certain; otherwise it gets a `ReviewReason` and waits in Review without touching totals. | A silent wrong guess is worse than a question. | Investment debits, unknown payees, unclear transfers, possible card payments and events on unlinked instruments always need one decision. Confidence is shown but does not gate application. |
+| D-05 | `AccountingRules.effectsOf` is the single source of truth for what counts as spending and income (§4). | Avoid double counting across cards, transfers and investments. | Card bills, own transfers, cash withdrawals, investments and goal contributions never count as spending; refunds offset spending. |
+| D-06 | Instruments are matched by last 4 digits from the message, never inferred from the bank name. | The instrument is a fact of the source. | Accounts and cards must exist with correct last 4 digits before importing; two instruments with the same digits are ambiguous. |
+| D-07 | User decisions can become user rules that outrank built-in rules. | Review work shrinks over time. | Rules are listed and deletable in Income and settings; deleting a rule does not reprocess past events. |
+| D-08 | Local `JournaledDocumentStore` on `shared_preferences` behind the `DocumentStore` interface, single user `local` (§14). | Works offline on Android, Windows and web without a backend; Firestore can replace it later. | Data is per device (per browser on the web) and is deleted with the app's or site's data. |
+| D-09 | Money is integer minor units per currency; aggregates are per currency; no conversion. | Exact arithmetic, no rate service. | Totals in different currencies are shown separately. Currency of an account, card, goal or holding is fixed at creation. |
+| D-10 | The reporting calendar uses the device's UTC offset captured at start-up (`AppServices.localOffset`). | One consistent calendar for aggregates and message times. | After a time-zone or daylight-saving change, restart the app. Events already recorded keep their day. |
+| D-11 | Comparisons use complete periods only. | A running month compared with a full one gives false alarms. | Month-over-month insights appear only after a month ends. |
+| D-12 | Projections assume a return only when the user set one per goal. | No hidden optimism. | Without an assumption, projections are contributions only. |
+| D-13 | Salary history is append-only. | A permanent record makes revision comparisons trustworthy. | Mistakes are corrected by adding a new revision. |
+| D-14 | Corrections are `reverse(old)` + `apply(new)` of the compact entry in one transaction; investment holding state is not reverted. | Exact without a ledger. | Category changes and "cash was spent" are offered for recent items; investment mistakes are fixed on the holding itself. |
+| D-15 | Every source has a checkpoint advanced only after all outcomes are durable; every message and statement row has a fingerprint. | Imports must be idempotent and resumable. | Re-pasting or re-importing is always safe; ignored items stay ignored. |
+
+## 14. Runtime, storage and time
+
+### Storage
+
+* `main.dart` opens `JournaledDocumentStore` on `SharedPreferencesBackend` before the first
+  frame. All collections are loaded into memory; reads are served from memory.
+* A commit is appended to the `sparemint/journal` key, then each changed collection is
+  rewritten as one JSON string under `sparemint/c/<collection>` and the journal is cleared.
+  A journal left by an interrupted flush is replayed on the next start (NFR-REL-1).
+* Physical location: Android private `SharedPreferences`; Windows the `shared_preferences`
+  JSON file under the roaming application data folder (company `com.rareapps.sparemint`); web
+  `localStorage` of the origin. The web quota (typically about 5 MB) is the tightest limit.
+* The store is user-scoped (`users/local/...`) so that a later authenticated, synced store
+  keeps the same paths.
+
+### Time
+
+* Instants are stored in UTC. Day, month, quarter and year keys (`yyyy-MM-dd`, `yyyy-MM`,
+  `yyyy-Qn`, `yyyy`) are computed with the reporting offset captured at start-up.
+* Message dates are read day-first. A date without a time is noon local time, or the receipt
+  time when it is the same day. Dates more than one day ahead of, or more than 400 days
+  before, the receipt time are replaced by the receipt time. Statement rows are not subject
+  to this limit.
+
+### Limits and constants that users notice
+
+| Constant | Value | Where |
+| --- | --- | --- |
+| Recently processed list | 30 items | `RecentActivity.capacity` |
+| Pasted messages kept in memory for Retry | 50 | `PushMessageSource._retryCacheSize` |
+| Statement files remembered per account | 24 fingerprints (rows are deduplicated regardless) | `StatementImportSource._rememberedFiles` |
+| Resync window after an invalid cursor | 30 days | `MessageSource.resyncWindow` |
+| Cross-source / date-only / transfer / card payment / dividend windows | 15 min / 36 h / 2 d / 5 d / 3 d | `IngestionPipeline`, `EventClassifier`, `FinancialEventProcessor` |
+| Card payment counts towards a statement | statement date - 1 day to due date + 10 days | `EventClassifier.statementGrace` |
+| Goal at-risk share | 15 % of target | `GoalStatusEvaluator.atRiskShortfallShare` |
+| Chart ranges | 14 days, 6 months, 5 years | `InsightsService` |
+| Navigation rail | width >= 840 px | `app.dart` |
+| Default currency | INR | `Money.defaultCurrency` |
+
+### Reload behaviour
+
+Screens are `StoreCubit`s that reload after a store commit. Commits arriving in a burst, such
+as a statement import, are coalesced into one reload per screen.
