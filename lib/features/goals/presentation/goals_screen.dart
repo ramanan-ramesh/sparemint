@@ -189,7 +189,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
             trailing: IconButton(
               tooltip: 'New savings pot',
               icon: const Icon(Icons.add_circle_outline),
-              onPressed: () => _newSavings(context),
+              onPressed: () => _newSavings(context, data),
             ),
           ),
           if (data.overview.savings.isEmpty)
@@ -246,22 +246,30 @@ class _GoalsScreenState extends State<GoalsScreen> {
         ),
       );
 
-  Future<void> _newSavings(BuildContext context) async {
+  Future<void> _newSavings(BuildContext context, GoalsData data) async {
     final services = context.read<AppServices>();
     final values = await showFormSheet(
       context,
       title: 'New savings pot',
       description: 'No target, no deadline. It accumulates indefinitely.',
-      fields: const [
-        TextSpec('name', 'Name', required: true),
-        ChoiceSpec<String>(
+      fields: [
+        const TextSpec('name', 'Name', required: true),
+        const ChoiceSpec<String>(
           'currency',
           'Currency',
           required: true,
           initial: Money.defaultCurrency,
           options: supportedCurrencies,
         ),
-        TextSpec('notes', 'Notes', maxLines: 2),
+        ChoiceSpec<String>(
+          'account',
+          'Kept in',
+          options: {
+            for (final account in data.accounts) account.id: account.label,
+          },
+          noneLabel: 'No particular account',
+        ),
+        const TextSpec('notes', 'Notes', maxLines: 2),
       ],
     );
     if (values == null || !context.mounted) return;
@@ -270,6 +278,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
       () => services.goals.createSavings(
         name: values['name']! as String,
         currency: values['currency']! as String,
+        linkedAccountId: values['account'] as String?,
         notes: values['notes'] as String? ?? '',
       ),
     );

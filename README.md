@@ -1,4 +1,4 @@
-﻿# Sparemint
+# Sparemint
 
 A personal finance companion built with Flutter. It tracks spending and income, goals and
 general savings, investments and their returns, salary history, and reconciles credit cards

@@ -1,12 +1,14 @@
 import '../../../core/json.dart';
 import '../../events/domain/financial_event_type.dart';
 
-/// Why an event waits for the user, in the order the inbox shows them.
+/// Why an event waits for the user, in the order the inbox shows them:
+/// new events, events needing a category, ambiguous transfers, possible
+/// card payments. Parsing failures follow in their own section.
 enum ReviewReason {
-  possibleCardPayment('Possible card payment'),
-  ambiguousTransfer('Transfer or spending?'),
+  newEvent('New event'),
   needsCategory('Needs a category'),
-  newEvent('New event');
+  ambiguousTransfer('Transfer or spending?'),
+  possibleCardPayment('Possible card payment');
 
   const ReviewReason(this.label);
 

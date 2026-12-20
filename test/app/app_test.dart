@@ -5,6 +5,7 @@ import 'package:sparemint/app/app_services.dart';
 import 'package:sparemint/app/sample_data.dart';
 import 'package:sparemint/core/clock.dart';
 import 'package:sparemint/core/storage/in_memory_document_store.dart';
+import 'package:sparemint/features/ingestion/presentation/review_screen.dart';
 
 AppServices newServices() => AppServices(
   store: InMemoryDocumentStore(),
@@ -18,6 +19,19 @@ Future<void> openTab(WidgetTester tester, String label) async {
   );
   await tester.pumpAndSettle();
 }
+
+/// Scrolls the review inbox until [target] is built and visible.
+Future<void> scrollReviewTo(WidgetTester tester, Finder target) =>
+    tester.scrollUntilVisible(
+      target,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(ReviewScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
 
 void main() {
   testWidgets('an empty app shows the five destinations and a welcome', (
@@ -55,7 +69,8 @@ void main() {
 
     await openTab(tester, 'Review');
     expect(find.text('To review (4)'), findsOneWidget);
-    expect(find.text('Green Leaf Organics'), findsOneWidget);
+    expect(find.text('Someone'), findsOneWidget);
+    await scrollReviewTo(tester, find.text('Green Leaf Organics'));
 
     await openTab(tester, 'Goals');
     expect(find.text('Funded towards goals'), findsOneWidget);
@@ -89,10 +104,14 @@ void main() {
     await openTab(tester, 'Review');
     expect(find.text('To review (4)'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ActionChip, 'Groceries').first);
+    await scrollReviewTo(tester, find.text('Priya S'));
+    final chip = find.widgetWithText(ActionChip, 'Groceries').first;
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
     await tester.pumpAndSettle();
 
-    expect(find.text('To review (3)'), findsOneWidget);
+    expect(find.text('Priya S'), findsNothing, reason: 'it left the inbox');
     final inbox = await tester.runAsync(services.review.inbox);
     expect(inbox!.pending, hasLength(3));
     expect(

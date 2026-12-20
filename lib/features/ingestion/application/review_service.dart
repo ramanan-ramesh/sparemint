@@ -6,6 +6,7 @@ import '../../events/application/financial_event_processor.dart';
 import '../../events/domain/financial_event_index_entry.dart';
 import '../../events/domain/financial_event_type.dart';
 import '../data/ingestion_repository.dart';
+import '../domain/categories.dart';
 import '../domain/categorizer.dart';
 import '../domain/merchant_rules.dart';
 import '../domain/message_source.dart';
@@ -270,6 +271,35 @@ class ReviewService {
     if (rememberRule && recent.merchantKey != null) {
       await _putMerchantRule(tx, recent.merchantKey!, corrected);
     }
+  });
+
+  /// Counts a cash withdrawal as spending. A withdrawal is a movement from
+  /// the bank to cash until the user says the cash was spent; purchases are
+  /// never inferred from it.
+  Future<void> countCashWithdrawalAsSpending(
+    String fingerprint, {
+    String categoryId = Categories.cash,
+  }) => _store.runTransaction((tx) async {
+    final entry = await _processor.find(tx, fingerprint);
+    if (entry == null ||
+        !entry.isApplied ||
+        entry.eventType != FinancialEventType.cashWithdrawal) {
+      throw const ReviewException('This is not an applied cash withdrawal.');
+    }
+    final corrected = await _processor.correct(
+      tx,
+      fingerprint,
+      (current) => current.copyWith(
+        eventType: FinancialEventType.bankDebit,
+        direction: EventDirection.outflow,
+        counterAccountId: null,
+        categoryId: categoryId,
+      ),
+    );
+    await _repository.rememberActivity(
+      tx,
+      _activityOf(corrected, 'Cash spending', null),
+    );
   });
 
   /// Records an event the user enters by hand, for example cash spending.

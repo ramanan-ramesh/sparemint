@@ -99,10 +99,10 @@ void main() {
       inbox.pending.map((item) => item.reason).toList()
         ..sort((a, b) => a.index.compareTo(b.index)),
       [
-        ReviewReason.needsCategory,
-        ReviewReason.needsCategory,
         ReviewReason.newEvent,
         ReviewReason.newEvent,
+        ReviewReason.needsCategory,
+        ReviewReason.needsCategory,
       ],
     );
     expect(inbox.failures.single.reason, 'amount_not_found');

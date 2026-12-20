@@ -6,6 +6,7 @@ import '../../../core/money.dart';
 import '../../../shared/widgets/components.dart';
 import '../../../shared/widgets/store_cubit.dart';
 import '../../../shared/widgets/visuals.dart';
+import '../../events/domain/financial_event_type.dart';
 import '../application/ingestion_pipeline.dart';
 import '../application/review_service.dart';
 import '../domain/categories.dart';
@@ -391,6 +392,26 @@ class _RecentTile extends StatelessWidget {
       ),
       onTap: type.usesCategory
           ? () => ReviewActions.recategorize(context, activity)
+          : type == FinancialEventType.cashWithdrawal
+          ? () async {
+              final spent = await confirm(
+                context,
+                title: 'Was this cash spent?',
+                message:
+                    'A withdrawal only moves money from the bank to cash. '
+                    'Counting it as spending adds '
+                    '${Money.format(activity.amountMinor, activity.currency)} '
+                    'to "Cash spending" and takes it out of your cash wallet.',
+                action: 'Count as spending',
+              );
+              if (!spent || !context.mounted) return;
+              await runAction(
+                context,
+                () =>
+                    services.review.countCashWithdrawalAsSpending(activity.id),
+                success: 'Counted as cash spending',
+              );
+            }
           : null,
     );
   }

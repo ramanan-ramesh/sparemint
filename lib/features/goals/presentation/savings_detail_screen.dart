@@ -73,7 +73,13 @@ class _SavingsView extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'No target and no deadline',
+                  [
+                    'No target and no deadline',
+                    if (data.accounts.any(
+                      (account) => account.id == pot.linkedAccountId,
+                    ))
+                      'kept in ${data.accounts.firstWhere((account) => account.id == pot.linkedAccountId).label}',
+                  ].join(' · '),
                   style: theme.textTheme.bodySmall,
                 ),
               ],

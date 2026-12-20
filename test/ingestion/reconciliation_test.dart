@@ -257,6 +257,32 @@ void main() {
       expect(await h.balance('bank2'), 5000000 + 700000);
     });
 
+    test(
+      'a cash withdrawal becomes spending only when the user says so',
+      () async {
+        await ingest('Rs.5000 withdrawn at ATM from A/c XX1234. Avl Bal Rs.1');
+        expect((await h.month()).expense, 0);
+        expect(await h.balance(BankAccount.cashWalletId), 500000);
+
+        final withdrawal = (await h.review.inbox()).recent.single;
+        await h.review.countCashWithdrawalAsSpending(withdrawal.id);
+
+        final month = await h.month();
+        expect(month.expense, 500000);
+        expect(month.dimension(Metrics.expenseCategoryPrefix), {
+          'cash': 500000,
+        });
+        expect(month.metric(Metrics.cashWithdrawal), 0);
+        expect(await h.balance(BankAccount.cashWalletId), 0);
+        expect(await h.balance('bank'), 10000000 - 500000);
+        await expectLater(
+          h.review.countCashWithdrawalAsSpending(withdrawal.id),
+          throwsA(isA<ReviewException>()),
+          reason: 'it is spending now, not a withdrawal',
+        );
+      },
+    );
+
     test('cash withdrawal, salary and dividend are applied by rule', () async {
       expect(
         await ingest('Rs.5000 withdrawn at ATM from A/c XX1234. Avl Bal Rs.1'),
