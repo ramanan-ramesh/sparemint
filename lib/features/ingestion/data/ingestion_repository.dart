@@ -81,23 +81,32 @@ class IngestionRepository {
 
   // ------------------------------------------------------ recent activity
 
+  /// Newest first. Entries processed at the same instant are ordered by
+  /// when they happened, so the order is always the same.
   Future<List<RecentActivity>> recentActivity([StoreReader? reader]) async {
     final documents = await (reader ?? _store).list(
       _collections.recentActivity,
     );
-    return documents.map(RecentActivity.fromJson).toList()
-      ..sort((a, b) => b.processedAt.compareTo(a.processedAt));
+    return documents.map(RecentActivity.fromJson).toList()..sort((a, b) {
+      final byProcessed = b.processedAt.compareTo(a.processedAt);
+      if (byProcessed != 0) return byProcessed;
+      final byOccurred = b.occurredAt.compareTo(a.occurredAt);
+      return byOccurred != 0 ? byOccurred : a.id.compareTo(b.id);
+    });
   }
 
   /// Adds or replaces [activity] and drops the oldest entries beyond the
-  /// cache capacity.
+  /// cache capacity. The entry being added is never the one dropped, even
+  /// when many entries share its processing time.
   Future<void> rememberActivity(
     StoreTransaction tx,
     RecentActivity activity,
   ) async {
     tx.set(_collections.recentActivity, activity.id, activity.toJson());
-    final all = await recentActivity(tx);
-    for (final stale in all.skip(RecentActivity.capacity)) {
+    final others = (await recentActivity(
+      tx,
+    )).where((item) => item.id != activity.id);
+    for (final stale in others.skip(RecentActivity.capacity - 1)) {
       tx.delete(_collections.recentActivity, stale.id);
     }
   }

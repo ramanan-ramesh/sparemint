@@ -452,6 +452,30 @@ void main() {
     });
   });
 
+  test(
+    'the recent activity cache is capped and keeps the newest entry',
+    () async {
+      // The fixed clock gives every entry the same processing time.
+      const total = RecentActivity.capacity + 5;
+      for (var i = 0; i < total; i++) {
+        await h.review.recordManual(
+          type: FinancialEventType.bankDebit,
+          amountMinor: 100 + i,
+          currency: 'INR',
+          merchantName: 'Shop $i',
+        );
+      }
+      final recent = (await h.review.inbox()).recent;
+      expect(recent, hasLength(RecentActivity.capacity));
+      expect(recent.any((item) => item.title == 'Shop ${total - 1}'), isTrue);
+      expect(
+        (await h.month()).expense,
+        List.generate(total, (i) => 100 + i).reduce((a, b) => a + b),
+        reason: 'totals never depend on the cache',
+      );
+    },
+  );
+
   test('a manual entry is applied and shown as recent activity', () async {
     await h.review.recordManual(
       type: FinancialEventType.bankDebit,
