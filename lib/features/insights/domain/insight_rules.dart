@@ -267,9 +267,9 @@ class InsightRules {
       message:
           'At the planned ${Money.format(snapshot.projection.plannedMonthlyContributionMinor, goal.currency)} '
           'per month, ${goal.name} is projected to be '
-          '${Money.format(shortfall, goal.currency)} short on its target '
+          '${Money.format(shortfall, goal.currency, whole: true)} short on its target '
           'date. Reaching it would take '
-          '${Money.format(requiredMonthly, goal.currency)} per month.',
+          '${Money.format(requiredMonthly, goal.currency, whole: true)} per month.',
       formula:
           'target - (current funding + planned contributions until the '
           'target date)',

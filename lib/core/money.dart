@@ -32,10 +32,15 @@ class Money {
     String currency, {
     bool compact = false,
     bool signed = false,
+    bool whole = false,
   }) {
     final negative = amountMinor < 0;
-    final absolute = amountMinor.abs();
     final scale = minorPerMajor(currency);
+    // Derived figures such as shares and projections are shown rounded to
+    // whole units; amounts of actual events keep their fraction.
+    final absolute = whole
+        ? (amountMinor.abs() / scale).round() * scale
+        : amountMinor.abs();
     final sign = negative ? '-' : (signed && amountMinor > 0 ? '+' : '');
     if (compact) {
       return '$sign${symbol(currency)}${_compact(absolute / scale, currency)}';

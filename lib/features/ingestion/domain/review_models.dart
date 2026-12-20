@@ -27,6 +27,8 @@ class PendingReviewItem {
     required this.sourceReference,
     required this.paymentSource,
     required this.createdAt,
+    this.outflow = true,
+    this.cardSide = false,
     this.merchantName,
     this.merchantId,
     this.merchantKey,
@@ -58,6 +60,8 @@ class PendingReviewItem {
     sourceReference: json['sourceReference'] as String,
     paymentSource: json['paymentSource'] as String,
     createdAt: dateFromJson(json['createdAt'])!,
+    outflow: json['outflow'] as bool? ?? true,
+    cardSide: json['cardSide'] as bool? ?? false,
     merchantName: json['merchantName'] as String?,
     merchantId: json['merchantId'] as String?,
     merchantKey: json['merchantKey'] as String?,
@@ -87,6 +91,11 @@ class PendingReviewItem {
   /// Label of the paying instrument, for example `HDFC Savings ••1234`.
   final String paymentSource;
   final DateTime createdAt;
+
+  /// Whether money left the instrument, and whether the event was seen
+  /// from a credit card. Together they decide which types are possible.
+  final bool outflow;
+  final bool cardSide;
   final String? merchantName;
   final String? merchantId;
   final String? merchantKey;
@@ -113,6 +122,8 @@ class PendingReviewItem {
     'sourceReference': sourceReference,
     'paymentSource': paymentSource,
     'createdAt': dateToJson(createdAt),
+    'outflow': outflow,
+    'cardSide': cardSide,
     'merchantName': merchantName,
     'merchantId': merchantId,
     'merchantKey': merchantKey,

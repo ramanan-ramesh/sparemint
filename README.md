@@ -1,17 +1,53 @@
-# sparemint
+﻿# Sparemint
 
-A new Flutter project.
+A personal finance companion built with Flutter. It tracks spending and income, goals and
+general savings, investments and their returns, salary history, and reconciles credit cards
+and bank accounts, without keeping a transaction ledger.
 
-## Getting Started
+All categorisation, classification and insights are deterministic rules and arithmetic.
+There is no AI, machine learning or cloud service involved.
 
-This project is a starting point for a Flutter application.
+## What it does
 
-A few resources to get you started if this is your first Flutter project:
+- **Review inbox.** Bank, card and UPI alerts are parsed, deduplicated and classified. Clear
+  cases are applied by rule; unknown merchants, unclear transfers and possible card payments
+  wait for a one-tap decision. Reviewed items leave the inbox.
+- **Correct accounting.** Card purchases are spending once; paying the card bill only settles
+  the liability. Own-account transfers, cash withdrawals, investment movements and savings
+  contributions are never spending. Refunds offset spending. Cash dividends are income once.
+- **Goals and savings.** Target, optional deadline, contribution plan, budget breakdown,
+  progress, projections and a derived status. Savings pots accumulate without a target.
+- **Investments.** Holdings with valuation history, realised and unrealised gains and
+  dividends. A holding, or part of it, can be linked to exactly one goal.
+- **Insights.** Daily, monthly and yearly charts and insight cards that show the calculation
+  behind them.
+- **Privacy.** Message text, OTPs and full descriptions are never stored. Only daily and
+  monthly totals and a compact index for dedupe and corrections are kept, on the device.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Run
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```
+flutter pub get
+flutter run -d windows        # or: -d chrome, or an Android device
+```
+
+An empty app offers **Try with sample data**, which feeds four months of activity through the
+real ingestion pipeline. To import your own data, add your accounts under **Accounts**, then
+use **Review → Paste messages** or **Import statement**.
+
+## Test
+
+```
+flutter analyze
+flutter test
+```
+
+The financial logic is tested without widgets: accounting rules, goals and projections,
+checkpoint behaviour (resume, restart, partial failure, overlap, duplicates, invalid cursors,
+multiple sources), reconciliation, investments and insights.
+
+## Documentation
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the accounting model, the checkpoint
+pipeline, what is and is not stored, and the open decisions (cloud sync and live source
+connectors are not part of this version).

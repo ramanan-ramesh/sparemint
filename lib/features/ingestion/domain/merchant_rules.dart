@@ -36,7 +36,7 @@ class Merchant {
 
   static String displayName(String raw) {
     final words = raw
-        .replaceAll(RegExp(r'[_*]+'), ' ')
+        .replaceAll(RegExp(r'[._*\-]+'), ' ')
         .trim()
         .split(RegExp(r'\s+'))
         .where((word) => word.isNotEmpty);

@@ -11,6 +11,7 @@ import '../domain/merchant_rules.dart';
 import '../domain/message_source.dart';
 import '../domain/review_models.dart';
 import 'ingestion_pipeline.dart';
+import 'review_rules.dart';
 
 class ReviewException implements Exception {
   const ReviewException(this.message);
@@ -98,52 +99,6 @@ class ReviewService {
   final MessageSource? Function(String sourceId) _sourceLookup;
   InvestmentEventHandler? investments;
 
-  /// Event types the user may choose for an event, by money direction and
-  /// instrument. Spending types come first.
-  static List<FinancialEventType> allowedTypes(
-    EventDirection direction, {
-    required bool onCard,
-  }) => switch ((direction, onCard)) {
-    (EventDirection.outflow, true) => const [
-      FinancialEventType.creditCardPurchase,
-      FinancialEventType.creditCardFee,
-      FinancialEventType.creditCardInterest,
-    ],
-    (EventDirection.inflow, true) => const [
-      FinancialEventType.creditCardRefund,
-      FinancialEventType.creditCardBillPayment,
-    ],
-    (EventDirection.outflow, false) => const [
-      FinancialEventType.bankDebit,
-      FinancialEventType.creditCardBillPayment,
-      FinancialEventType.internalTransfer,
-      FinancialEventType.investmentContribution,
-      FinancialEventType.goalContribution,
-      FinancialEventType.cashWithdrawal,
-    ],
-    (EventDirection.inflow, false) => const [
-      FinancialEventType.otherIncome,
-      FinancialEventType.salary,
-      FinancialEventType.bankRefund,
-      FinancialEventType.internalTransfer,
-      FinancialEventType.investmentWithdrawal,
-      FinancialEventType.dividend,
-    ],
-  };
-
-  /// True for events seen from the card's side: purchases, refunds, fees,
-  /// interest and the issuer's confirmation of a received payment.
-  static bool isCardSide(FinancialEventIndexEntry entry) =>
-      switch (entry.eventType) {
-        FinancialEventType.creditCardPurchase ||
-        FinancialEventType.creditCardRefund ||
-        FinancialEventType.creditCardFee ||
-        FinancialEventType.creditCardInterest => true,
-        FinancialEventType.creditCardBillPayment =>
-          entry.direction == EventDirection.inflow,
-        _ => false,
-      };
-
   Future<ReviewInbox> inbox() async => ReviewInbox(
     pending: await _repository.pending(),
     failures: (await _repository.failures())
@@ -164,8 +119,11 @@ class ReviewService {
       throw const ReviewException('This item was already reviewed.');
     }
     final type = decision.eventType;
-    final onCard = isCardSide(entry);
-    if (!allowedTypes(entry.direction, onCard: onCard).contains(type)) {
+    final allowed = ReviewRules.allowedTypes(
+      outflow: entry.direction == EventDirection.outflow,
+      cardSide: ReviewRules.isCardSide(entry),
+    );
+    if (!allowed.contains(type)) {
       throw ReviewException('${type.label} does not fit this event.');
     }
     if (type == FinancialEventType.goalContribution &&
@@ -404,7 +362,9 @@ class ReviewService {
     String? merchantKey,
   ) => RecentActivity(
     id: entry.eventFingerprint,
-    title: merchantName ?? entry.eventType.label,
+    title: entry.eventType.usesCategory
+        ? merchantName ?? entry.eventType.label
+        : entry.eventType.label,
     amountMinor: entry.amountMinor,
     currency: entry.currency,
     occurredAt: entry.occurredAt,

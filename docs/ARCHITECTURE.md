@@ -32,11 +32,15 @@ lib/
     goals/              goals, budget items, contributions, allocations, savings, projections
     investments/        holdings, valuations, dividends, performance
     insights/           deterministic insight engine, salary history
+    home/, profile/     summary screen, income and settings
     */presentation      screens and cubits
-  app/                  composition root, theme, navigation shell
+  shared/widgets/       store-backed cubit, form sheet, cards, rings, bar chart
+  app/                  composition root, theme, navigation shell, sample data
 ```
 
-Domain and application code is plain Dart and is tested without widgets.
+Domain and application code is plain Dart and is tested without widgets. Each screen has a
+cubit that loads a read model from the services and reloads whenever a store transaction
+commits; screens never write to the store directly.
 
 ## 3. Strictly separated concepts
 
@@ -131,7 +135,59 @@ The review queue keeps only amount, merchant, date, payment source, suggestion a
 and an item is deleted as soon as it is reviewed. An optional recent-activity cache (30 items)
 exists for convenience and is never read by calculations.
 
-## 8. Git workflow
+## 8. Investments
+
+* A holding tracks units, cost basis (average cost), market value, lifetime contributions and
+  withdrawals, realised gains and dividends. Every change of value also writes a valuation.
+* Total return = unrealised gain + realised gain + cash dividends. Reinvested dividends enlarge
+  the holding without adding contributed capital, so they are part of the return exactly once.
+* A percentage allocation is a constant share of the holding and takes its share of every
+  contribution and redemption. A unit allocation is a fixed number of units; units owned by a
+  goal can only be sold by naming that allocation.
+* A dividend reported by the bank and recorded on the holding is linked to one event, whichever
+  arrives first.
+
+## 9. Insights
+
+Every insight is a pure function in `InsightRules` and carries its formula and evidence.
+Month and quarter comparisons use complete periods only.
+
+| Insight | Rule |
+| --- | --- |
+| Spending change | last complete month vs the month before, at least 5 % |
+| Savings rate | (income - spending) / income, last complete quarter vs the one before |
+| Category trend | category total strictly higher in each of three months, at least 10 % overall |
+| Salary change | latest revision vs the previous one |
+| Spending vs salary | average monthly spending after vs before the revision, compared with the salary change |
+| Goal at risk | projected shortfall on the target date |
+| Investment return | value at month end - value at month start - contributions + withdrawals + cash dividends |
+| Recurring expense | merchant total within 10 % of its three-month average in every month |
+
+## 10. Navigation
+
+Five primary destinations: Home, Review, Goals, Insights, Accounts. Accounts consolidates bank
+accounts, credit cards and investments. Salary history, sources, rules and the data-handling
+principles are opened from the app bar. Review is an inbox: reviewed items leave it, and the
+"recently processed" list below it is the capped convenience cache from section 7.
+
+## 11. Git workflow
 
 `main` is the mainline. Work happens on `feature/*` and `bugfix/*` branches that are merged
 with `--no-ff`, one branch per implementation phase or fix.
+
+## 12. Open decisions
+
+* **Cloud sync.** There is no Firebase project. A Firestore-backed `DocumentStore` has to map
+  `runTransaction` to Firestore transactions; collection paths already match.
+* **Source connectors.** Gmail (history id), IMAP (UIDVALIDITY and UID), SMS and the Android
+  notification listener need OAuth credentials, platform permissions and native code. They
+  implement `MessageSource`; the engine, cursor handling and tests exist.
+* **Statement files.** Statements are imported by pasting CSV. A file picker needs a plugin.
+* **Message formats.** The parser covers common Indian bank, card and UPI alert formats.
+  Unknown formats become failure markers rather than guesses; new formats are added as rules
+  and `FinancialMessageParser.version` is bumped.
+* **Thresholds.** The at-risk share (15 %), matching windows (15 minutes across sources, 36
+  hours for day-only sources, 2 days for transfers, 5 days for card payments, 3 days for
+  dividends) and insight thresholds are constants that may need tuning with real data.
+* **Reversing investment events.** Corrections reverse aggregates, balances, card liabilities
+  and goal counters. Holding state (units, cost basis) is not reversed automatically.

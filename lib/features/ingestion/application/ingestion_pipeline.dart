@@ -15,6 +15,7 @@ import '../domain/message_source.dart';
 import '../domain/parsed_event.dart';
 import '../domain/review_models.dart';
 import 'event_classifier.dart';
+import 'review_rules.dart';
 
 enum IngestionOutcome {
   /// Every rule was certain; balances and aggregates were updated.
@@ -269,6 +270,8 @@ class IngestionPipeline {
           sourceReference: source.sourceType.name,
           paymentSource: classified.paymentSource,
           createdAt: now,
+          outflow: direction == EventDirection.outflow,
+          cardSide: ReviewRules.isCardSide(entry),
           merchantName: classified.merchantName,
           merchantId: classified.merchantId,
           merchantKey: classified.merchantKey,
@@ -289,7 +292,9 @@ class IngestionPipeline {
       tx,
       RecentActivity(
         id: fingerprint,
-        title: classified.merchantName ?? applied.eventType.label,
+        title: applied.eventType.usesCategory
+            ? classified.merchantName ?? applied.eventType.label
+            : applied.eventType.label,
         amountMinor: applied.amountMinor,
         currency: applied.currency,
         occurredAt: applied.occurredAt,
