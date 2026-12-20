@@ -187,7 +187,11 @@ class _FormSheetState extends State<_FormSheet> {
         case DateSpec():
           _values[field.key] = field.initial;
         case ChoiceSpec():
-          _values[field.key] = field.initial;
+          // A preselection that is no longer among the options, such as a
+          // suggested card that was removed, must not reach the dropdown.
+          _values[field.key] = field.options.containsKey(field.initial)
+              ? field.initial
+              : null;
         case SwitchSpec():
           _values[field.key] = field.initial;
       }
