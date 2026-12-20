@@ -21,6 +21,11 @@ class LoadState<T> extends Equatable {
 /// A cubit whose state is a read model loaded from the services. It
 /// reloads whenever a transaction commits, so every screen follows the
 /// store without being told what changed.
+///
+/// Reloads are coalesced: while one is running, any number of further
+/// changes lead to exactly one more reload afterwards. An import that
+/// commits once per message therefore costs a handful of reloads, not one
+/// per message.
 abstract class StoreCubit<T> extends Cubit<LoadState<T>> {
   StoreCubit(this.services) : super(LoadState<T>()) {
     _subscription = services.store.changes.listen((_) => refresh());
@@ -29,20 +34,32 @@ abstract class StoreCubit<T> extends Cubit<LoadState<T>> {
 
   final AppServices services;
   late final StreamSubscription<Set<String>> _subscription;
-  int _generation = 0;
+  bool _loading = false;
+  bool _stale = false;
 
   Future<T> load();
 
   Future<void> refresh() async {
     if (isClosed) return;
-    final generation = ++_generation;
+    if (_loading) {
+      _stale = true;
+      return;
+    }
+    _loading = true;
     try {
-      final data = await load();
-      if (isClosed || generation != _generation) return;
-      emit(LoadState(data: data));
-    } catch (error) {
-      if (isClosed || generation != _generation) return;
-      emit(LoadState(data: state.data, error: error.toString()));
+      do {
+        _stale = false;
+        try {
+          final data = await load();
+          if (isClosed) return;
+          emit(LoadState(data: data));
+        } catch (error) {
+          if (isClosed) return;
+          emit(LoadState(data: state.data, error: error.toString()));
+        }
+      } while (_stale);
+    } finally {
+      _loading = false;
     }
   }
 
