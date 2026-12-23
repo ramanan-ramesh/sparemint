@@ -29,7 +29,7 @@ them existed, so the following decisions were taken:
 lib/
   core/                 money, periods, hashing, clock, document store
   features/
-    accounts/           bank accounts, credit cards, statements
+    accounts/           bank accounts, credit cards, statements, bank catalogue (assets/banks)
     events/             event index, accounting rules, aggregates, event processor
     ingestion/          sources, checkpoints, parsing, classification, categorization, review queue
     goals/              goals, budget items, contributions, allocations, savings, projections

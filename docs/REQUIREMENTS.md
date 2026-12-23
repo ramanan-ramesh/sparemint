@@ -116,6 +116,11 @@ record is in ARCHITECTURE §13.
 * **R-ACC-7** Supported currencies for accounts, cards, goals, pots and holdings: INR, USD,
   EUR, GBP.
 
+* **R-ACC-10** The bank of an account is chosen from a bundled catalogue of Indian banks, searched by
+  name or IFSC code. Each bank shows its logo when one is bundled and its initials otherwise, and is
+  stored by its lowercase IFSC prefix (code). The catalogue works offline; its names and symbols
+  come from https://github.com/praveenpuglia/indian-banks.
+
 ### 4.4 Importing activity
 
 * **R-IMP-1 Paste messages.** The user pastes one or more alerts; **messages are separated by
