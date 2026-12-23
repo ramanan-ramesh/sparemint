@@ -43,6 +43,36 @@ class AccountsRepository {
     (tx) async => tx.set(_collections.creditCards, card.id, card.toJson()),
   );
 
+  /// Applies [change] to the stored account, so that an edit touches only
+  /// what it means to and never overwrites a balance that moved meanwhile.
+  /// Does nothing when the account no longer exists.
+  Future<void> updateAccount(
+    String id,
+    BankAccount Function(BankAccount current) change,
+  ) => _store.runTransaction((tx) async {
+    final stored = await tx.get(_collections.accounts, id);
+    if (stored == null) return;
+    tx.set(
+      _collections.accounts,
+      id,
+      change(BankAccount.fromJson(stored)).toJson(),
+    );
+  });
+
+  /// See [updateAccount].
+  Future<void> updateCard(
+    String id,
+    CreditCard Function(CreditCard current) change,
+  ) => _store.runTransaction((tx) async {
+    final stored = await tx.get(_collections.creditCards, id);
+    if (stored == null) return;
+    tx.set(
+      _collections.creditCards,
+      id,
+      change(CreditCard.fromJson(stored)).toJson(),
+    );
+  });
+
   Future<void> saveStatement(CreditCardStatement statement) =>
       _store.runTransaction((tx) async => putStatement(tx, statement));
 

@@ -100,14 +100,23 @@ record is in ARCHITECTURE §13.
 
 ### 4.3 Accounts and cards
 
-* **R-ACC-1** A bank account has: name (required), bank, last 4 digits, type (Savings,
-  Current, Salary or **Cash**), currency (chosen at creation only) and current balance.
-* **R-ACC-2** A credit card has: name (required), issuer (used to recognise bill payments),
-  last 4 digits, currency (at creation only), amount currently owed and an optional credit
-  limit.
-* **R-ACC-3** Only the last 4 digits of any number entered are kept.
-* **R-ACC-4** Removing an account or card must leave past totals unchanged; later alerts for
-  it appear as "not linked".
+* **R-ACC-1** A bank account has: bank, account number (last 4 digits), type (Savings,
+  Current, Salary or **Cash**), currency (chosen at creation only) and current balance. Its
+  name is derived from the bank and the type. Cash on hand has neither a bank nor a number.
+* **R-ACC-2** A credit card has: issuer (used to recognise bill payments), card name, card
+  number (last 4 digits), currency (at creation only), amount currently owed, an optional
+  credit limit and a billing cycle (statement day and payment due day of the month, an optional
+  next due date; in a shorter month the last day is used). The billing cycle may be set up
+  later.
+* **R-ACC-3** A number is entered either as exactly its last 4 digits or in full. A full card
+  number must have a supported length and pass the Luhn checksum; a full account number is
+  checked for structure only (digits, and the bank's length where it is known). Neither check
+  claims that the number exists or belongs to the user. Only the last 4 digits, the way they
+  were entered and a masked form (`XXXX XXXX XXXX 1234`) are kept; the full number never
+  leaves the input, is never shown again and CVV, PIN and OTP are never asked for.
+* **R-ACC-4** Deleting an account or card must leave past totals, goals and investments
+  unchanged; later alerts for it appear as "not linked". A **deactivated** account or card
+  stays in the wallet but is no longer matched to alerts or counted in totals.
 * **R-ACC-5** A card statement records statement date, due date, total due and optional
   minimum due. It states only what is due; purchases and payments are tracked separately.
 * **R-ACC-6** **Record card payment** must reduce the card's liability and the paying
@@ -121,6 +130,13 @@ record is in ARCHITECTURE §13.
   stored by its lowercase IFSC prefix (code). The catalogue works offline; its names and symbols
   come from https://github.com/praveenpuglia/indian-banks.
 
+* **R-ACC-11** A balance or amount owed is **exact**, **estimated** or **not set**. One that is
+  not set is never shown as zero and is left out of totals until the user provides it.
+* **R-ACC-12** Accounts and cards are added and edited in a card-first setup: a drawn card that
+  follows each input, one question at a time (bank or issuer, number, type or billing cycle,
+  amount, review). Wallet and detail screens show the same card with the bank logo and code.
+  Editing changes only the details the user changed and never asks for the number again unless
+  the user chooses to replace it. Motion is reduced when the system asks for it.
 ### 4.4 Importing activity
 
 * **R-IMP-1 Paste messages.** The user pastes one or more alerts; **messages are separated by
@@ -302,6 +318,9 @@ record is in ARCHITECTURE §13.
 | Goal funding, budgets, withdrawals, links, deletion | `test/goals/goal_service_test.dart` |
 | Investments, dividends, allocations | `test/investments/investment_service_test.dart` |
 | Insights, complete periods, salary history | `test/insights/insights_test.dart` |
+| Account and card numbers, billing cycle, amount input | `test/accounts/instrument_identifier_test.dart` |
+| Account and card setup, editing, unknown balances | `test/accounts/instrument_setup_cubit_test.dart` |
+| Setup screens, masked preview, number privacy, layouts | `test/accounts/instrument_setup_flow_test.dart` |
 | Store transactions, Firestore write-through | `test/core/document_store_test.dart`, `integration_test/firestore_test.dart` |
 | Money and periods | `test/core/money_period_test.dart` |
 | App shell, forms, sample data, restart, reload coalescing | `test/app/*_test.dart` |

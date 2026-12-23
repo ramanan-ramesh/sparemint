@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -7,12 +9,13 @@ import '../../../shared/widgets/components.dart';
 import '../../../shared/widgets/form_sheet.dart';
 import '../../../shared/widgets/store_cubit.dart';
 import '../../../shared/widgets/visuals.dart';
-import '../../events/domain/financial_event_type.dart';
 import '../../investments/domain/investment_holding.dart';
-import '../domain/bank_account.dart';
-import '../domain/credit_card.dart';
 import 'accounts_cubit.dart';
 import 'holding_detail_screen.dart';
+import 'instrument_detail_screen.dart';
+import 'instrument_preview.dart';
+import 'instrument_setup_cubit.dart';
+import 'instrument_setup_screen.dart';
 
 /// Bank accounts, credit cards and investments in one place.
 class AccountsScreen extends StatelessWidget {
@@ -26,82 +29,68 @@ class AccountsScreen extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
         children: [
           _NetCard(data: data, currency: currency),
-          SectionHeader(
-            'Bank accounts',
-            trailing: IconButton(
-              tooltip: 'Add bank account',
-              icon: const Icon(Icons.add_circle_outline),
-              onPressed: () => _editAccount(context, null),
-            ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _AddTile(
+                  icon: Icons.account_balance_rounded,
+                  title: 'Add bank account',
+                  description: 'Savings, salary or cash',
+                  onTap: () => openInstrumentSetup(
+                    context,
+                    kind: InstrumentKind.bankAccount,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _AddTile(
+                  icon: Icons.credit_card_rounded,
+                  title: 'Add credit card',
+                  description: 'Track what you owe',
+                  tinted: true,
+                  onTap: () => openInstrumentSetup(
+                    context,
+                    kind: InstrumentKind.creditCard,
+                  ),
+                ),
+              ),
+            ],
           ),
+          const SectionHeader('Bank accounts'),
           if (data.accounts.isEmpty)
             const _Hint(
               'Add the accounts your messages mention. The last four digits '
               'let Sparemint match alerts to the right account.',
+            )
+          else
+            _Wallet(
+              cards: [
+                for (final account in data.accounts)
+                  (
+                    account.id,
+                    InstrumentPreviewData.ofAccount(account),
+                    InstrumentDetailScreen.account(account.id),
+                  ),
+              ],
             ),
-          for (final account in data.accounts)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: AppCard(
-                padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
-                child: Row(
-                  children: [
-                    Icon(
-                      account.kind == AccountKind.cashWallet
-                          ? Icons.payments_rounded
-                          : Icons.account_balance_rounded,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            account.label,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          if (account.institution.isNotEmpty)
-                            Text(
-                              account.institution,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      Money.format(account.balanceMinor, account.currency),
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    PopupMenuButton<String>(
-                      onSelected: (action) => action == 'edit'
-                          ? _editAccount(context, account)
-                          : _deleteAccount(context, account),
-                      itemBuilder: (context) => const [
-                        PopupMenuItem(value: 'edit', child: Text('Edit')),
-                        PopupMenuItem(value: 'delete', child: Text('Remove')),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          SectionHeader(
-            'Credit cards',
-            trailing: IconButton(
-              tooltip: 'Add credit card',
-              icon: const Icon(Icons.add_circle_outline),
-              onPressed: () => _editCard(context, null),
-            ),
-          ),
+          const SectionHeader('Credit cards'),
           if (data.cards.isEmpty)
             const _Hint(
               'Card purchases count as spending when they happen. Paying the '
               'bill later only settles what you owe.',
-            ),
-          for (final card in data.cards)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _CardTile(card: card, data: data),
+            )
+          else
+            _Wallet(
+              cards: [
+                for (final card in data.cards)
+                  (
+                    card.id,
+                    InstrumentPreviewData.ofCard(card),
+                    InstrumentDetailScreen.card(card.id),
+                  ),
+              ],
             ),
           SectionHeader(
             'Investments',
@@ -125,153 +114,6 @@ class AccountsScreen extends StatelessWidget {
       );
     },
   );
-
-  static Future<void> _editAccount(
-    BuildContext context,
-    BankAccount? account,
-  ) async {
-    final services = context.read<AppServices>();
-    final currency = account?.currency ?? Money.defaultCurrency;
-    final values = await showFormSheet(
-      context,
-      title: account == null ? 'Add bank account' : 'Edit bank account',
-      fields: [
-        TextSpec('name', 'Name', initial: account?.name ?? '', required: true),
-        TextSpec('institution', 'Bank', initial: account?.institution ?? ''),
-        TextSpec(
-          'last4',
-          'Last 4 digits',
-          initial: account?.last4 ?? '',
-          hint: 'As shown in alerts, for example 1234',
-        ),
-        ChoiceSpec<AccountKind>(
-          'kind',
-          'Type',
-          required: true,
-          initial: account?.kind ?? AccountKind.savings,
-          options: const {
-            AccountKind.savings: 'Savings',
-            AccountKind.current: 'Current',
-            AccountKind.salary: 'Salary',
-            AccountKind.cashWallet: 'Cash',
-          },
-        ),
-        if (account == null)
-          ChoiceSpec<String>(
-            'currency',
-            'Currency',
-            required: true,
-            initial: currency,
-            options: supportedCurrencies,
-          ),
-        AmountSpec(
-          'balance',
-          account == null ? 'Current balance' : 'Balance',
-          currency: currency,
-          initialMinor: account?.balanceMinor ?? 0,
-          allowZero: true,
-          showSymbol: account != null,
-        ),
-      ],
-    );
-    if (values == null || !context.mounted) return;
-    await runAction(
-      context,
-      () => services.accounts.saveAccount(
-        BankAccount(
-          id: account?.id ?? services.ids.newId('acc-'),
-          name: (values['name']! as String).trim(),
-          institution: (values['institution'] as String? ?? '').trim(),
-          last4: _last4(values['last4'] as String?),
-          kind: values['kind']! as AccountKind,
-          currency: values['currency'] as String? ?? currency,
-          balanceMinor: values['balance'] as int? ?? 0,
-          createdAt: account?.createdAt ?? services.clock.nowUtc(),
-        ),
-      ),
-    );
-  }
-
-  static String _last4(String? input) {
-    final digits = (input ?? '').replaceAll(RegExp(r'\D'), '');
-    return digits.length > 4 ? digits.substring(digits.length - 4) : digits;
-  }
-
-  static Future<void> _deleteAccount(
-    BuildContext context,
-    BankAccount account,
-  ) async {
-    final services = context.read<AppServices>();
-    final confirmed = await confirm(
-      context,
-      title: 'Remove ${account.name}?',
-      message:
-          'Past aggregates stay as they are. New alerts for this account '
-          'will show up as "not linked".',
-      action: 'Remove',
-    );
-    if (!confirmed || !context.mounted) return;
-    await runAction(context, () => services.accounts.deleteAccount(account.id));
-  }
-
-  static Future<void> _editCard(BuildContext context, CreditCard? card) async {
-    final services = context.read<AppServices>();
-    final currency = card?.currency ?? Money.defaultCurrency;
-    final values = await showFormSheet(
-      context,
-      title: card == null ? 'Add credit card' : 'Edit credit card',
-      fields: [
-        TextSpec('name', 'Name', initial: card?.name ?? '', required: true),
-        TextSpec(
-          'issuer',
-          'Issuer',
-          initial: card?.issuer ?? '',
-          hint: 'For example HDFC. Used to recognise bill payments',
-        ),
-        TextSpec('last4', 'Last 4 digits', initial: card?.last4 ?? ''),
-        if (card == null)
-          ChoiceSpec<String>(
-            'currency',
-            'Currency',
-            required: true,
-            initial: currency,
-            options: supportedCurrencies,
-          ),
-        AmountSpec(
-          'outstanding',
-          'Amount currently owed',
-          currency: currency,
-          initialMinor: card?.outstandingMinor ?? 0,
-          allowZero: true,
-          showSymbol: card != null,
-        ),
-        AmountSpec(
-          'limit',
-          'Credit limit',
-          currency: currency,
-          initialMinor: card?.creditLimitMinor,
-          required: false,
-          showSymbol: card != null,
-        ),
-      ],
-    );
-    if (values == null || !context.mounted) return;
-    await runAction(
-      context,
-      () => services.accounts.saveCard(
-        CreditCard(
-          id: card?.id ?? services.ids.newId('card-'),
-          name: (values['name']! as String).trim(),
-          issuer: (values['issuer'] as String? ?? '').trim(),
-          last4: _last4(values['last4'] as String?),
-          currency: values['currency'] as String? ?? currency,
-          outstandingMinor: values['outstanding'] as int? ?? 0,
-          creditLimitMinor: values['limit'] as int?,
-          createdAt: card?.createdAt ?? services.clock.nowUtc(),
-        ),
-      ),
-    );
-  }
 
   static Future<void> _addHolding(
     BuildContext context,
@@ -417,206 +259,127 @@ class _NetCard extends StatelessWidget {
               ),
             ],
           ),
+          if (data.hasUnknownBalance(currency)) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Balances that are not set yet are left out.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _CardTile extends StatelessWidget {
-  const _CardTile({required this.card, required this.data});
+/// One of the two ways into the setup.
+class _AddTile extends StatelessWidget {
+  const _AddTile({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.onTap,
+    this.tinted = false,
+  });
 
-  final CreditCard card;
-  final AccountsData data;
+  final IconData icon;
+  final String title;
+  final String description;
+  final VoidCallback onTap;
+  final bool tinted;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final statement = data.statementOf(card.id);
-    final limit = card.creditLimitMinor;
-    return AppCard(
-      padding: const EdgeInsets.fromLTRB(16, 8, 4, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.credit_card_rounded),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(card.label, style: theme.textTheme.titleSmall),
-              ),
-              Text(
-                Money.format(card.outstandingMinor, card.currency),
-                style: theme.textTheme.titleMedium,
-              ),
-              PopupMenuButton<String>(
-                onSelected: (action) => _onAction(context, action),
-                itemBuilder: (context) => const [
-                  PopupMenuItem(value: 'pay', child: Text('Record payment')),
-                  PopupMenuItem(
-                    value: 'statement',
-                    child: Text('Add statement'),
-                  ),
-                  PopupMenuItem(value: 'edit', child: Text('Edit')),
-                  PopupMenuItem(value: 'delete', child: Text('Remove')),
-                ],
-              ),
-            ],
-          ),
-          if (limit != null && limit > 0)
-            Padding(
-              padding: const EdgeInsets.only(right: 12, top: 4),
-              child: AnimatedBar(
-                fraction: card.outstandingMinor / limit,
-                color: theme.colorScheme.tertiary,
-                height: 6,
-              ),
+    final scheme = theme.colorScheme;
+    final ink = tinted
+        ? scheme.onTertiaryContainer
+        : scheme.onSecondaryContainer;
+    return Semantics(
+      button: true,
+      child: AppCard(
+        color: tinted ? scheme.tertiaryContainer : scheme.secondaryContainer,
+        padding: const EdgeInsets.all(14),
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: ink),
+                const Spacer(),
+                Icon(Icons.add_rounded, color: ink),
+              ],
             ),
-          if (statement != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 12, top: 10),
-              child: Row(
-                children: [
-                  StatusChip(
-                    switch (statement.statusAt(data.nowUtc)) {
-                      StatementStatus.paid => 'Statement paid',
-                      StatementStatus.partiallyPaid => 'Partly paid',
-                      StatementStatus.overdue => 'Overdue',
-                      StatementStatus.open => 'Statement open',
-                    },
-                    switch (statement.statusAt(data.nowUtc)) {
-                      StatementStatus.paid => const Color(0xFF2E7D32),
-                      StatementStatus.overdue => theme.colorScheme.error,
-                      _ => const Color(0xFFEF6C00),
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      statement.isSettled
-                          ? Money.format(
-                              statement.totalDueMinor,
-                              statement.currency,
-                            )
-                          : '${Money.format(statement.remainingMinor, statement.currency)} '
-                                'due ${formatDay(statement.dueDate, context.read<AppServices>().localOffset)}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(color: ink),
             ),
-        ],
+            Text(
+              description,
+              style: theme.textTheme.bodySmall?.copyWith(color: ink),
+            ),
+          ],
+        ),
       ),
     );
   }
+}
 
-  Future<void> _onAction(BuildContext context, String action) async {
-    final services = context.read<AppServices>();
-    switch (action) {
-      case 'edit':
-        await AccountsScreen._editCard(context, card);
-      case 'delete':
-        final confirmed = await confirm(
-          context,
-          title: 'Remove ${card.name}?',
-          message: 'Past aggregates stay as they are.',
-          action: 'Remove',
-        );
-        if (!confirmed || !context.mounted) return;
-        await runAction(context, () => services.accounts.deleteCard(card.id));
-      case 'statement':
-        final values = await showFormSheet(
-          context,
-          title: 'Add statement',
-          description:
-              'A statement only says what is due. Purchases and payments are '
-              'tracked on their own.',
-          fields: [
-            DateSpec(
-              'statementDate',
-              'Statement date',
-              required: true,
-              initial: services.localNow,
-            ),
-            const DateSpec('dueDate', 'Due date', required: true),
-            AmountSpec('total', 'Total due', currency: card.currency),
-            AmountSpec(
-              'minimum',
-              'Minimum due',
-              currency: card.currency,
-              required: false,
-            ),
-          ],
-        );
-        if (values == null || !context.mounted) return;
-        final due = values['dueDate']! as DateTime;
-        await runAction(
-          context,
-          () => services.accounts.saveStatement(
-            CreditCardStatement(
-              id: services.ids.newId('stmt-'),
-              creditCardId: card.id,
-              statementDate: (values['statementDate']! as DateTime).subtract(
-                services.localOffset,
+/// A row of cards to swipe through. Tapping one opens its details; a new
+/// card slides into place.
+class _Wallet extends StatelessWidget {
+  const _Wallet({required this.cards});
+
+  /// Id, what to draw and the screen a tap opens.
+  final List<(String, InstrumentPreviewData, Widget)> cards;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = math.min(300.0, constraints.maxWidth * 0.82);
+      final still = MediaQuery.disableAnimationsOf(context);
+      return SizedBox(
+        height: width / FinancialInstrumentPreview.aspectRatio + 16,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          padding: const EdgeInsets.only(top: 4, bottom: 12),
+          itemCount: cards.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 14),
+          itemBuilder: (context, index) {
+            final (id, data, details) = cards[index];
+            return TweenAnimationBuilder<double>(
+              key: ValueKey(id),
+              tween: Tween(begin: still ? 1 : 0, end: 1),
+              duration: const Duration(milliseconds: 420),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) => Opacity(
+                opacity: value,
+                child: Transform.translate(
+                  offset: Offset(24 * (1 - value), 0),
+                  child: child,
+                ),
               ),
-              dueDate: DateTime.utc(
-                due.year,
-                due.month,
-                due.day,
-                23,
-                59,
-              ).subtract(services.localOffset),
-              totalDueMinor: values['total']! as int,
-              minimumDueMinor: values['minimum'] as int? ?? 0,
-              currency: card.currency,
-            ),
-          ),
-        );
-      case 'pay':
-        final accounts = data.accounts
-            .where((account) => account.currency == card.currency)
-            .toList();
-        final values = await showFormSheet(
-          context,
-          title: 'Record card payment',
-          description:
-              'Paying the bill reduces what you owe. It is not counted as '
-              'spending again.',
-          fields: [
-            AmountSpec(
-              'amount',
-              'Amount paid',
-              currency: card.currency,
-              initialMinor: data.statementOf(card.id)?.remainingMinor,
-            ),
-            ChoiceSpec<String>(
-              'account',
-              'Paid from',
-              options: {
-                for (final account in accounts) account.id: account.label,
-              },
-              initial: accounts.firstOrNull?.id,
-            ),
-            DateSpec('date', 'Date', initial: services.localNow),
-          ],
-        );
-        if (values == null || !context.mounted) return;
-        await runAction(
-          context,
-          () => services.review.recordManual(
-            type: FinancialEventType.creditCardBillPayment,
-            amountMinor: values['amount']! as int,
-            currency: card.currency,
-            accountId: values['account'] as String?,
-            creditCardId: card.id,
-            at: services.instantFor(values['date'] as DateTime?),
-          ),
-          success: 'Payment recorded',
-        );
-    }
-  }
+              child: SizedBox(
+                width: width,
+                child: Hero(
+                  tag: instrumentHeroTag(id),
+                  child: FinancialInstrumentPreview(
+                    data: data,
+                    onTap: () => Navigator.of(
+                      context,
+                    ).push(MaterialPageRoute<void>(builder: (_) => details)),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    },
+  );
 }
 
 class _HoldingTile extends StatelessWidget {

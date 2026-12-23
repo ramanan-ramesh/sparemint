@@ -87,4 +87,28 @@ void main() {
     expect(result, isNull);
     expect(find.text('Required'), findsNWidgets(2));
   });
+
+  testWidgets('a custom field is validated and returns its value', (
+    tester,
+  ) async {
+    CustomSpec<int> counter(int initial) => CustomSpec<int>(
+      'count',
+      'Count',
+      initial: initial,
+      validator: (value) => value > 0 ? null : 'Pick at least one',
+      builder: (context, value, onChanged) => TextButton(
+        onPressed: () => onChanged(value + 1),
+        child: Text('Count $value'),
+      ),
+    );
+    expect(await openForm(tester, [counter(0)]), isNull);
+    expect(find.text('Pick at least one'), findsOneWidget);
+
+    await tester.tap(find.text('Count 0'));
+    await tester.pump();
+    expect(find.text('Pick at least one'), findsNothing);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Count 1'), findsNothing);
+  });
 }

@@ -121,6 +121,36 @@ class SwitchSpec extends FieldSpec {
   final String? subtitle;
 }
 
+/// A field drawn by [builder], for inputs the form does not provide itself.
+/// The value starts as [initial] and is checked by [validator] on submit.
+class CustomSpec<T> extends FieldSpec {
+  const CustomSpec(
+    super.key,
+    super.label, {
+    required this.builder,
+    required this.initial,
+    this.validator,
+    super.visibleWhen,
+  });
+
+  final T initial;
+  final Widget Function(
+    BuildContext context,
+    T value,
+    ValueChanged<T> onChanged,
+  )
+  builder;
+  final String? Function(T value)? validator;
+
+  Widget build(
+    BuildContext context,
+    Object? value,
+    ValueChanged<T> onChanged,
+  ) => builder(context, value as T, onChanged);
+
+  String? validate(Object? value) => validator?.call(value as T);
+}
+
 /// Shows a bottom-sheet form and returns its values, or null when the user
 /// closed it without submitting.
 Future<Map<String, Object?>?> showFormSheet(
@@ -134,6 +164,8 @@ Future<Map<String, Object?>?> showFormSheet(
   isScrollControlled: true,
   useSafeArea: true,
   showDragHandle: true,
+  // Full width on phones; a readable column on tablets and the web.
+  constraints: const BoxConstraints(maxWidth: 720),
   builder: (context) => _FormSheet(
     title: title,
     fields: fields,
@@ -193,6 +225,8 @@ class _FormSheetState extends State<_FormSheet> {
               ? field.initial
               : null;
         case SwitchSpec():
+          _values[field.key] = field.initial;
+        case CustomSpec():
           _values[field.key] = field.initial;
       }
     }
@@ -386,6 +420,33 @@ class _FormSheetState extends State<_FormSheet> {
           subtitle: field.subtitle == null ? null : Text(field.subtitle!),
           value: _values[field.key] as bool? ?? false,
           onChanged: (value) => setState(() => _values[field.key] = value),
+        );
+      case CustomSpec():
+        return FormField<Object?>(
+          validator: (_) => field.validate(_values[field.key]),
+          builder: (state) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              field.build(
+                context,
+                _values[field.key],
+                (value) => setState(() {
+                  _values[field.key] = value;
+                  state.validate();
+                }),
+              ),
+              if (state.hasError)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, left: 12),
+                  child: Text(
+                    state.errorText!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         );
     }
   }

@@ -12,5 +12,12 @@ T enumFromJson<T extends Enum>(List<T> values, Object? name, T fallback) {
   return fallback;
 }
 
+Map<String, int> intMapFromJson(Object? value) => value == null
+    ? <String, int>{}
+    : {
+        for (final entry in (value as Map).entries)
+          entry.key as String: (entry.value as num).toInt(),
+      };
+
 List<String> stringListFromJson(Object? value) =>
     value == null ? <String>[] : List<String>.from(value as List);

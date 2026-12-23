@@ -46,13 +46,30 @@ class AccountsData {
         .key;
   }
 
+  /// Balances that are unknown, or of inactive accounts, are left out.
   int cashMinor(String currency) => accounts
       .where((account) => account.currency == currency)
+      .where((account) => account.countsInTotals)
       .fold(0, (sum, account) => sum + account.balanceMinor);
 
   int outstandingMinor(String currency) => cards
       .where((card) => card.currency == currency)
+      .where((card) => card.countsInTotals)
       .fold(0, (sum, card) => sum + card.outstandingMinor);
+
+  /// Whether a total for [currency] misses an instrument whose balance the
+  /// user has not provided yet.
+  bool hasUnknownBalance(String currency) =>
+      accounts.any(
+        (account) =>
+            account.currency == currency &&
+            account.isActive &&
+            !account.hasKnownBalance,
+      ) ||
+      cards.any(
+        (card) =>
+            card.currency == currency && card.isActive && !card.hasKnownBalance,
+      );
 
   int investedValueMinor(String currency) =>
       portfolio.byCurrency[currency]?.valueMinor ?? 0;

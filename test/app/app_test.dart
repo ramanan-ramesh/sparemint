@@ -92,7 +92,8 @@ void main() {
 
     await openTab(tester, 'Accounts');
     expect(find.text('Net position'), findsOneWidget);
-    expect(find.text('HDFC Savings ••1234'), findsOneWidget);
+    expect(find.text('HDFC Bank'), findsOneWidget);
+    expect(find.text('XXXXXX1234'), findsOneWidget);
   });
 
   testWidgets('categorising a pending item removes it from the inbox', (

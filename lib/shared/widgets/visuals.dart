@@ -103,9 +103,29 @@ class Visuals {
     'other': CategoryVisual(Icons.category_rounded, Color(0xFF546E7A)),
   };
 
-  static CategoryVisual category(String? id) =>
-      _categories[id] ??
-      const CategoryVisual(Icons.help_outline_rounded, Color(0xFF90A4AE));
+  static const List<Color> _customPalette = [
+    Color(0xFF00ACC1),
+    Color(0xFF8E24AA),
+    Color(0xFFC0CA33),
+    Color(0xFFFB8C00),
+    Color(0xFF3949AB),
+    Color(0xFF00897B),
+    Color(0xFFD81B60),
+    Color(0xFF6D4C41),
+  ];
+
+  static CategoryVisual category(String? id) {
+    final known = _categories[id];
+    if (known != null) return known;
+    if (id != null && id.startsWith('c-')) {
+      final hash = id.codeUnits.fold(0, (h, c) => (h * 31 + c) & 0x7fffffff);
+      return CategoryVisual(
+        Icons.sell_rounded,
+        _customPalette[hash % _customPalette.length],
+      );
+    }
+    return const CategoryVisual(Icons.help_outline_rounded, Color(0xFF90A4AE));
+  }
 
   static CategoryVisual goal(GoalCategory category) => switch (category) {
     GoalCategory.trip => const CategoryVisual(
