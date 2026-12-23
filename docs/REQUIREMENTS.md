@@ -35,7 +35,7 @@ app works offline.
 
 | Not provided | Consequence for the user |
 | --- | --- |
-| Automatic reading of SMS, e-mail (Gmail, IMAP) or Android notifications | Alerts must be pasted. The engine is ready for these sources (see ARCHITECTURE §12). |
+| Automatic reading of e-mail (Gmail, IMAP) or Android notifications | Alerts must be pasted. The engine is ready for these sources (see ARCHITECTURE §12). |
 | File picker for statements | The CSV text is pasted into a text field. |
 | Sign-in with a named account, multi-device sync | Each installation has its own anonymous user; its data cannot be opened on another device. |
 | Export, backup, restore, delete-all | Not available in the app; see §6. |
@@ -188,6 +188,11 @@ record is in ARCHITECTURE §13.
 * **R-IMP-10** Each import must end with a one-line summary: applied, to review, statements,
   already known (duplicates), not financial (including OTPs) and could not be read; or
   "Nothing new to import".
+* **R-IMP-11** On Android the app can read the SMS inbox after the user grants permission. The user
+  chooses how much history to import the first time; afterwards new messages are imported when
+  the app starts, returns to the foreground or receives an SMS. Messages go through the same
+  pipeline as pasted ones (R-IMP-2 to R-IMP-8); nothing is read without permission, and message
+  bodies are discarded after parsing.
 
 ### 4.5 Review inbox
 

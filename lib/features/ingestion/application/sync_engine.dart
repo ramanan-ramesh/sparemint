@@ -76,6 +76,10 @@ class SyncEngine {
 
   MessageSource? source(String sourceId) => _sources[sourceId];
 
+  /// Whether the source has been synchronised before.
+  Future<bool> hasCheckpoint(String sourceId) async =>
+      await _repository.checkpoint(sourceId) != null;
+
   Future<SyncReport> sync(MessageSource source) async {
     final report = SyncReport(source.sourceId);
     final now = _clock.nowUtc();

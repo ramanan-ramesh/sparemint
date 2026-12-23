@@ -20,7 +20,7 @@ them existed, so the following decisions were taken:
 | Persistence | Cloud Firestore under `users/{uid}/{collection}/{id}`, signed in with Firebase anonymous auth. `DocumentStore` loads the user's collections into memory, runs atomic transactions against that copy and writes each commit through as Firestore batches; Firestore's offline persistence keeps the app working without a connection (§14). |
 | User | The anonymous Firebase Auth user of the installation; its uid scopes every path. |
 | State management | `flutter_bloc` cubits that reload when the store reports a change. |
-| Source connectors | The checkpoint engine and all cursor strategies are implemented against a `MessageSource` interface. Working sources are pasted messages and CSV statement import. Gmail, IMAP, SMS and Android notification connectors need credentials and native code and plug into the same interface. |
+| Source connectors | The checkpoint engine and all cursor strategies are implemented against a `MessageSource` interface. Working sources are pasted messages, CSV statement import and the Android SMS inbox (`SmsInboxSource` over the `sparemint/sms` platform channel, driven by `SmsAutoImporter`). Gmail, IMAP and Android notification connectors need credentials and native code and plug into the same interface. |
 | Intelligence | Only deterministic rules, arithmetic and historical aggregates. No LLM, ML or cloud AI of any kind. |
 
 ## 2. Layering
@@ -200,7 +200,7 @@ principles are opened from the app bar. Review is an inbox: reviewed items leave
 * **Accounts.** Users are anonymous Firebase users, one per installation (per browser on the
   web). Linking to a Google or e-mail account, which would allow multi-device use and
   recovery after reinstalling, is not implemented.
-* **Source connectors.** Gmail (history id), IMAP (UIDVALIDITY and UID), SMS and the Android
+* **Source connectors.** Gmail (history id), IMAP (UIDVALIDITY and UID) and the Android
   notification listener need OAuth credentials, platform permissions and native code. They
   implement `MessageSource`; the engine, cursor handling and tests exist.
 * **Statement files.** Statements are imported by pasting CSV. A file picker needs a plugin.

@@ -11,10 +11,12 @@ import '../features/goals/application/goal_service.dart';
 import '../features/goals/data/goal_repository.dart';
 import '../features/ingestion/application/ingestion_pipeline.dart';
 import '../features/ingestion/application/review_service.dart';
+import '../features/ingestion/application/sms_auto_importer.dart';
 import '../features/ingestion/application/sync_engine.dart';
 import '../features/ingestion/data/category_repository.dart';
 import '../features/ingestion/data/ingestion_repository.dart';
 import '../features/ingestion/data/push_message_source.dart';
+import '../features/ingestion/data/sms_inbox_source.dart';
 import '../features/ingestion/domain/financial_message_parser.dart';
 import '../features/ingestion/domain/source_checkpoint.dart';
 import '../features/insights/application/insights_service.dart';
@@ -30,6 +32,7 @@ class AppServices {
     this.clock = const SystemClock(),
     String userId = 'local',
     Duration? localOffset,
+    SmsGateway? smsGateway,
   }) : collections = Collections(userId),
        localOffset = localOffset ?? DateTime.now().timeZoneOffset {
     accounts = AccountsRepository(store, collections);
@@ -81,6 +84,11 @@ class AppServices {
       clock: clock,
     );
     sync.register(pasteSource);
+    if (smsGateway != null) {
+      final smsSource = SmsInboxSource(gateway: smsGateway, clock: clock);
+      sync.register(smsSource);
+      smsImporter = SmsAutoImporter(source: smsSource, sync: sync);
+    }
     review = ReviewService(
       store: store,
       repository: ingestion,
@@ -131,6 +139,8 @@ class AppServices {
   late final SyncEngine sync;
   late final PushMessageSource pasteSource;
 
+  /// Imports the phone's SMS inbox; null where there is no inbox to read.
+  SmsAutoImporter? smsImporter;
   late final ReviewService review;
   late final SalaryService salary;
   late final InsightsService insights;
