@@ -9,6 +9,8 @@ import '../../../shared/widgets/form_sheet.dart';
 import '../../../shared/widgets/store_cubit.dart';
 import '../../../shared/widgets/visuals.dart';
 import '../../accounts/presentation/accounts_cubit.dart';
+import '../../auth/domain/auth_service.dart';
+import '../../auth/presentation/account_section.dart';
 import '../../ingestion/domain/categories.dart';
 import '../../ingestion/domain/merchant_rules.dart';
 import '../../ingestion/domain/source_checkpoint.dart';
@@ -55,9 +57,11 @@ class ProfileScreen extends StatelessWidget {
           final theme = Theme.of(context);
           final scheme = theme.colorScheme;
           final services = context.read<AppServices>();
+          final auth = context.read<AuthService?>();
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
+              if (auth != null) AccountSection(auth: auth),
               SectionHeader(
                 'Salary history',
                 trailing: TextButton.icon(

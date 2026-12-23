@@ -37,7 +37,6 @@ app works offline.
 | --- | --- |
 | Automatic reading of e-mail (Gmail, IMAP) or Android notifications | Alerts must be pasted. The engine is ready for these sources (see ARCHITECTURE §12). |
 | File picker for statements | The CSV text is pasted into a text field. |
-| Sign-in with a named account, multi-device sync | Each installation has its own anonymous user; its data cannot be opened on another device. |
 | Export, backup, restore, delete-all | Not available in the app; see §6. |
 | Currency conversion | Totals are shown per currency and never combined. |
 | A list of all past transactions | Only the 30 most recent items and aggregated totals are visible. |
@@ -45,9 +44,19 @@ app works offline.
 
 ## 2. Users and platforms
 
-* **R-PLAT-1** One user per installation. There is no sign-in screen; the app signs in
-  anonymously with Firebase and all data belongs to that user.
-* **R-PLAT-2** The app must run on Android, Windows and in a web browser from one code base.
+* **R-PLAT-1** Every user has an account. The app shows a sign-in screen with Sign in and
+  Register tabs (e-mail and password), plus Google where the platform supports it (Android
+  and web; not Windows), before anything else. New passwords need at least 8 characters with
+  an uppercase letter, a lowercase letter and a number. A password account must verify its
+  e-mail address through the emailed link before any data opens; until then the app shows a
+  verification screen that can re-check, resend the link or switch account. Google accounts
+  arrive verified. Forgotten passwords are reset by e-mail.
+  All data belongs to the signed-in user and is the same on every device they sign in on.
+  Firebase keeps one account per e-mail: signing in with Google to a verified password
+  account merges Google into it; when Firebase cannot merge on its own, the app asks for that
+  account's password once and then links Google to it. A signed-in user can add the other
+  method, and sign out, from Income and settings. Anonymous users from earlier versions keep
+  working and are asked to add a method.* **R-PLAT-2** The app must run on Android, Windows and in a web browser from one code base.
 * **R-PLAT-3** The layout must adapt to the window: a bottom navigation bar below 840 logical
   pixels of width, a navigation rail from 840 pixels.
 * **R-PLAT-4** The app must keep working offline after its first start. Changes made offline
@@ -69,7 +78,7 @@ record is in ARCHITECTURE §13.
 | P-7 | Transfers between own accounts, investments and goal contributions are not spending | They move money; income, spending and savings rate are unaffected. | Correct savings rate. | D-05 |
 | P-8 | Accounts must be set up before importing | Alerts are matched to accounts and cards by their **last four digits**. Without a match the event goes to Review marked "not linked". | Instrument is a fact from the source, never guessed. | D-06 |
 | P-9 | Remembered decisions | Categorising a payee with "Remember" on creates a rule that decides the same payee automatically in future. Rules are listed and can be deleted in Income and settings. Deleting a rule does not change past totals. | Less review work over time. | D-07 |
-| P-10 | Private cloud storage | Data is stored in Cloud Firestore under the installation's anonymous user, readable only by that user, with a copy on the device for offline use. Uninstalling the app, clearing app data or clearing site data loses access to it. | Durable storage on all platforms without a sign-in screen. | D-08 |
+| P-10 | Private cloud storage | Data is stored in Cloud Firestore under the signed-in user's account, readable only by that user, with a copy on the device for offline use. Losing access to every sign-in method of the account loses access to the data. | Durable storage on all platforms, the same on every device. | D-08 |
 | P-11 | One currency per account, no conversion | An account, card, goal or holding has a fixed currency chosen at creation. Totals are kept per currency. Manual entries are in INR. | Conversion needs rates and a service. | D-09 |
 | P-12 | Dates follow the device's UTC offset at start-up | Days, months and message times use the offset the device had when the app started. After travelling or a daylight-saving change, restart the app. | Single, predictable reporting calendar. | D-10 |
 | P-13 | Complete periods only for comparisons | Month and quarter comparisons start once a period is over; the running month is never compared with a full one. | Avoid misleading early alarms. | D-11 |
@@ -95,7 +104,8 @@ record is in ARCHITECTURE §13.
 
 * **R-NAV-1** Five primary destinations: **Home, Review, Goals, Insights, Accounts**. Review
   shows a badge with the number of open items.
-* **R-NAV-2** **Income and settings** is opened from the app bar and holds salary history,
+* **R-NAV-2** **Income and settings** is opened from the app bar and holds the account (sign-in
+  methods, sign out), salary history,
   sources, categorisation rules, the data-handling principles and the consistency check.
 
 ### 4.3 Accounts and cards
@@ -282,7 +292,7 @@ record is in ARCHITECTURE §13.
 | ID | Requirement |
 | --- | --- |
 | NFR-PRIV-1 | Message bodies, OTPs, notification payloads and full descriptions must never be written to storage. |
-| NFR-PRIV-2 | Data leaves the device only to the user's own Firestore documents (`users/{uid}`), which security rules restrict to that user. |
+| NFR-PRIV-2 | Data leaves the device only to the user's own Firestore documents (`users/{uid}`), which security rules restrict to that user once their e-mail is verified. |
 | NFR-DET-1 | The same input must always produce the same classification, totals and insights. |
 | NFR-REL-1 | Every change is one atomic transaction: other screens see either the state before or after it, never a mix. It is written to Firestore as one batch (bulk imports above 500 writes as several). |
 | NFR-REL-2 | Importing the same content any number of times must give the same totals. |
@@ -294,8 +304,7 @@ record is in ARCHITECTURE §13.
 ## 6. Important technical facts for users
 
 * **Where data lives.** Everything is stored in Cloud Firestore (project `sparemint-57320`,
-  region `asia-south1`) under `users/{uid}`, where `uid` is the anonymous Firebase user the
-  app created on first start. Firestore also keeps a copy on the device (IndexedDB on the
+  region `asia-south1`) under `users/{uid}`, where `uid` is the signed-in Firebase user. Firestore also keeps a copy on the device (IndexedDB on the
   web), so the app works offline and uploads changes later.
 * **Starting over.** There is no in-app reset. Clearing the app's data (Android), the
   Firebase data in the app data folder (Windows) or the site data (web) signs the user out;
@@ -331,6 +340,7 @@ record is in ARCHITECTURE §13.
 | Account and card numbers, billing cycle, amount input | `test/accounts/instrument_identifier_test.dart` |
 | Account and card setup, editing, unknown balances | `test/accounts/instrument_setup_cubit_test.dart` |
 | Setup screens, masked preview, number privacy, layouts | `test/accounts/instrument_setup_flow_test.dart` |
-| Store transactions, Firestore write-through | `test/core/document_store_test.dart`, `integration_test/firestore_test.dart` |
+| Store transactions, Firestore write-through | `test/core/document_store_test.dart`, `integration_test/tests/firestore_round_trip.dart` |
+| Registration, e-mail verification, Google merge, security rules | `test/auth/auth_flow_test.dart`, `integration_test/tests/authentication.dart` |
 | Money and periods | `test/core/money_period_test.dart` |
 | App shell, forms, sample data, restart, reload coalescing | `test/app/*_test.dart` |

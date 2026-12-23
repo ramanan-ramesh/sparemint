@@ -6,7 +6,7 @@ import 'package:sparemint/core/clock.dart';
 import 'package:sparemint/core/storage/document_store.dart';
 
 import '../support/test_store.dart';
-import '../../integration_test/fingerprint.dart';
+import '../../integration_test/helpers/fingerprint.dart';
 
 void main() {
   test('the whole app state survives a restart unchanged', () async {

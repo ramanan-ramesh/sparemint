@@ -12,7 +12,20 @@
           "package_name": "com.rareapps.sparemint.sparemint"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "51208858173-1tjb04kq1cv646r790oncpe9ksnecnpr.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.rareapps.sparemint.sparemint",
+            "certificate_hash": "89c3a957e02fbb9aa97050ea3684bb7d81846f4b"
+          }
+        },
+        {
+          "client_id": "51208858173-uusdkvv92162bg18bbqau00i9t7fr0i1.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDYPVvqa2Apjnx8dAoGLnLfvoEIbsslrkk"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "51208858173-uusdkvv92162bg18bbqau00i9t7fr0i1.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

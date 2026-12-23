@@ -3,54 +3,100 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../features/accounts/presentation/accounts_cubit.dart';
 import '../features/accounts/presentation/accounts_screen.dart';
+import '../features/auth/domain/auth_service.dart';
+import '../features/auth/presentation/auth_gate.dart';
 import '../features/goals/presentation/goals_cubit.dart';
 import '../features/goals/presentation/goals_screen.dart';
 import '../features/home/presentation/home_screen.dart';
+import '../features/ingestion/application/sms_auto_importer.dart';
 import '../features/ingestion/presentation/review_cubit.dart';
 import '../features/ingestion/presentation/review_screen.dart';
 import '../features/insights/presentation/insights_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
 import 'app_services.dart';
 
-/// Root widget. Services and the read models of the five destinations live
-/// above the navigator, so pushed detail screens share them.
-class SparemintApp extends StatelessWidget {
-  const SparemintApp({super.key, required this.services});
-
-  final AppServices services;
-
-  static const Color _seed = Color(0xFF1FA67A);
-
-  static ThemeData _theme(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: _seed,
-      brightness: brightness,
-    );
-    return ThemeData(
-      colorScheme: scheme,
-      useMaterial3: true,
-      scaffoldBackgroundColor: scheme.surface,
-      appBarTheme: AppBarTheme(
-        backgroundColor: scheme.surface,
-        surfaceTintColor: Colors.transparent,
-        centerTitle: false,
+ThemeData _theme(Brightness brightness) {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF1FA67A),
+    brightness: brightness,
+  );
+  return ThemeData(
+    colorScheme: scheme,
+    useMaterial3: true,
+    scaffoldBackgroundColor: scheme.surface,
+    appBarTheme: AppBarTheme(
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      centerTitle: false,
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
       ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
-      ),
-      snackBarTheme: const SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
+    ),
+    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+  );
+}
+
+MaterialApp _materialApp(Widget home) => MaterialApp(
+  title: 'Sparemint',
+  debugShowCheckedModeBanner: false,
+  theme: _theme(Brightness.light),
+  darkTheme: _theme(Brightness.dark),
+  home: home,
+);
+
+/// Root widget of the shipped app: sign-in first, then the signed-in user's
+/// own data. [openSession] builds the services for a user.
+class SparemintRoot extends StatelessWidget {
+  const SparemintRoot({
+    super.key,
+    required this.auth,
+    required this.openSession,
+  });
+
+  final AuthService auth;
+  final SessionOpener openSession;
 
   @override
-  Widget build(BuildContext context) => RepositoryProvider.value(
-    value: services,
+  Widget build(BuildContext context) => AuthGate(
+    auth: auth,
+    openSession: openSession,
+    frame: _materialApp,
+    builder: (context, services) =>
+        _SessionScope(services: services, auth: auth),
+  );
+}
+
+/// The signed-in app for already-opened [services]. [auth] is optional; the
+/// account section of the profile appears only when it is given.
+class SparemintApp extends StatelessWidget {
+  const SparemintApp({super.key, required this.services, this.auth});
+
+  final AppServices services;
+  final AuthService? auth;
+
+  @override
+  Widget build(BuildContext context) =>
+      _SessionScope(services: services, auth: auth);
+}
+
+/// Services and the read models of the five destinations live above the
+/// navigator, so pushed detail screens share them.
+class _SessionScope extends StatelessWidget {
+  const _SessionScope({required this.services, this.auth});
+
+  final AppServices services;
+  final AuthService? auth;
+
+  @override
+  Widget build(BuildContext context) => MultiRepositoryProvider(
+    providers: [
+      RepositoryProvider<AppServices>.value(value: services),
+      RepositoryProvider<AuthService?>.value(value: auth),
+    ],
     child: MultiBlocProvider(
       providers: [
         BlocProvider(create: (_) => HomeCubit(services)),
@@ -59,13 +105,7 @@ class SparemintApp extends StatelessWidget {
         BlocProvider(create: (_) => InsightsCubit(services)),
         BlocProvider(create: (_) => AccountsCubit(services)),
       ],
-      child: MaterialApp(
-        title: 'Sparemint',
-        debugShowCheckedModeBanner: false,
-        theme: _theme(Brightness.light),
-        darkTheme: _theme(Brightness.dark),
-        home: const AppShell(),
-      ),
+      child: _materialApp(const AppShell()),
     ),
   );
 }
@@ -87,7 +127,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   static const List<_Destination> _destinations = [
     _Destination('Home', Icons.home_outlined, Icons.home_rounded),
     _Destination('Review', Icons.inbox_outlined, Icons.inbox_rounded),
@@ -101,6 +141,64 @@ class _AppShellState extends State<AppShell> {
   ];
 
   int _index = 0;
+  SmsAutoImporter? _sms;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _sms = context.read<AppServices>().smsImporter;
+    _enableSms();
+  }
+
+  Future<void> _enableSms() async {
+    final sms = _sms;
+    if (sms == null) return;
+    await sms.enable();
+    if (!mounted || !await sms.needsHistoryChoice() || !mounted) return;
+    final window = await showDialog<Duration>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => SimpleDialog(
+        title: const Text('Import existing messages?'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text(
+              'How far back should Sparemint look for bank and card '
+              'messages to review? New messages are always picked up.',
+            ),
+          ),
+          for (final (label, days) in const [
+            ('Last 7 days', 7),
+            ('Last 30 days', 30),
+            ('Last 90 days', 90),
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, Duration(days: days)),
+              child: Text(label),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, Duration.zero),
+            child: const Text('Only new messages'),
+          ),
+        ],
+      ),
+    );
+    await sms.chooseHistory(window ?? Duration.zero);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _sms?.syncNow();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _sms?.dispose();
+    super.dispose();
+  }
 
   void _select(int index) => setState(() => _index = index);
 

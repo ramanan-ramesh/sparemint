@@ -17,8 +17,8 @@ them existed, so the following decisions were taken:
 | Topic | Decision |
 | --- | --- |
 | Investments | One investment domain (`features/investments`) is built and extended by goals. There is no second investment subsystem. |
-| Persistence | Cloud Firestore under `users/{uid}/{collection}/{id}`, signed in with Firebase anonymous auth. `DocumentStore` loads the user's collections into memory, runs atomic transactions against that copy and writes each commit through as Firestore batches; Firestore's offline persistence keeps the app working without a connection (§14). |
-| User | The anonymous Firebase Auth user of the installation; its uid scopes every path. |
+| Persistence | Cloud Firestore under `users/{uid}/{collection}/{id}`, signed in with Firebase Auth (e-mail and password, Google). `DocumentStore` loads the user's collections into memory, runs atomic transactions against that copy and writes each commit through as Firestore batches; Firestore's offline persistence keeps the app working without a connection (§14). |
+| User | The signed-in Firebase Auth user; its uid scopes every path. |
 | State management | `flutter_bloc` cubits that reload when the store reports a change. |
 | Source connectors | The checkpoint engine and all cursor strategies are implemented against a `MessageSource` interface. Working sources are pasted messages, CSV statement import and the Android SMS inbox (`SmsInboxSource` over the `sparemint/sms` platform channel, driven by `SmsAutoImporter`). Gmail, IMAP and Android notification connectors need credentials and native code and plug into the same interface. |
 | Intelligence | Only deterministic rules, arithmetic and historical aggregates. No LLM, ML or cloud AI of any kind. |
@@ -174,7 +174,11 @@ Month and quarter comparisons use complete periods only.
 ## 10. Navigation
 
 Five primary destinations: Home, Review, Goals, Insights, Accounts. Accounts consolidates bank
-accounts, credit cards and investments. Salary history, sources, rules and the data-handling
+accounts, credit cards and investments. Bank accounts and cards are drawn as cards
+(`FinancialInstrumentPreview`) in a wallet; `InstrumentSetupCubit` drives their step-by-step
+setup and editing. A full account or card number exists only inside
+`SensitiveIdentifierInput`, which validates it (`BankAccountNumber`, `CardNumber`) and hands
+on an `InstrumentIdentifier` holding the last four digits and a masked form. Salary history, sources, rules and the data-handling
 principles are opened from the app bar. Review is an inbox: reviewed items leave it, and the
 "recently processed" list below it is the capped convenience cache from section 7.
 
@@ -197,9 +201,19 @@ principles are opened from the app bar. Review is an inbox: reviewed items leave
 
 ## 12. Open decisions
 
-* **Accounts.** Users are anonymous Firebase users, one per installation (per browser on the
-  web). Linking to a Google or e-mail account, which would allow multi-device use and
-  recovery after reinstalling, is not implemented.
+* **Accounts.** Users sign in with Firebase Auth (e-mail and password, or Google on Android
+  and web) before anything else is shown. Password accounts must verify their e-mail first:
+  `AuthGate` shows `VerifyEmailScreen` until `AuthUser.needsVerification` is false, and the
+  security rules require the `email_verified` token claim. `FirebaseAuthService` refreshes the
+  ID token once a reload reports the address verified, before it publishes the user, so the
+  session never reads with a stale token. Each account's data lives under its own uid.
+  Firebase's one-account-per-e-mail setting merges a Google sign-in into a verified password
+  account; otherwise `account-exists-with-different-credential` becomes a
+  `linkRequired` failure and the pending Google credential is linked after the password
+  sign-in. Adding a method from the profile links it too, so the uid and data never move.
+  `GoogleAuthFlow` hides the platform picker (`google_sign_in` on Android, popup on web) so
+  tests can substitute an emulator token. Legacy anonymous users remain usable and are asked
+  to add a method in the profile.
 * **Source connectors.** Gmail (history id), IMAP (UIDVALIDITY and UID) and the Android
   notification listener need OAuth credentials, platform permissions and native code. They
   implement `MessageSource`; the engine, cursor handling and tests exist.
@@ -236,7 +250,7 @@ app. The product-level summary is REQUIREMENTS §3.
 | D-05 | `AccountingRules.effectsOf` is the single source of truth for what counts as spending and income (§4). | Avoid double counting across cards, transfers and investments. | Card bills, own transfers, cash withdrawals, investments and goal contributions never count as spending; refunds offset spending. |
 | D-06 | Instruments are matched by last 4 digits from the message, never inferred from the bank name. | The instrument is a fact of the source. | Accounts and cards must exist with correct last 4 digits before importing; two instruments with the same digits are ambiguous. |
 | D-07 | User decisions can become user rules that outrank built-in rules. | Review work shrinks over time. | Rules are listed and deletable in Income and settings; deleting a rule does not reprocess past events. |
-| D-08 | Cloud Firestore (project `sparemint-57320`) with anonymous auth; each user's data lives under `users/{uid}` and security rules allow only that user (§14). | Durable storage with offline support on Android, Windows and web, without a sign-in screen. | Data is per installation (per browser on the web). Clearing app or site data signs the user out and the previous data can no longer be reached. |
+| D-08 | Cloud Firestore (project `sparemint-57320`) with Firebase Auth (e-mail and password, Google); each user's data lives under `users/{uid}` and security rules allow only that user, once their e-mail is verified (§14). | Durable storage with offline support on Android, Windows and web, and the same data on every device the user signs in on. Verification proves the user owns the address before it holds data or receives a merged Google sign-in. | Google sign-in is unavailable on Windows. A new password account opens only after its e-mail link is followed. Losing access to every sign-in method loses access to the data. |
 | D-09 | Money is integer minor units per currency; aggregates are per currency; no conversion. | Exact arithmetic, no rate service. | Totals in different currencies are shown separately. Currency of an account, card, goal or holding is fixed at creation. |
 | D-10 | The reporting calendar uses the device's UTC offset captured at start-up (`AppServices.localOffset`). | One consistent calendar for aggregates and message times. | After a time-zone or daylight-saving change, restart the app. Events already recorded keep their day. |
 | D-11 | Comparisons use complete periods only. | A running month compared with a full one gives false alarms. | Month-over-month insights appear only after a month ends. |
@@ -250,8 +264,11 @@ app. The product-level summary is REQUIREMENTS §3.
 ### Storage
 
 * `main.dart` initialises Firebase (`lib/firebase_options.dart`, generated by
-  `flutterfire configure`), enables Firestore persistence with an unlimited cache, signs in
-  anonymously and opens `DocumentStore` on `Collections(uid).all` before the first frame.
+  `flutterfire configure`) and enables Firestore persistence with an unlimited cache.
+  `SparemintRoot` shows the sign-in screen until a user is signed in and verified
+  (`AuthGate`), then opens `DocumentStore` on `Collections(uid).all` for that user
+  (`openUserSession` in `lib/app/session.dart`, shared with the integration tests) and builds
+  the app on it. Signing out or switching user disposes the session.
   All collections are loaded into memory; reads are served from memory.
 * The accounting rules need transactions that query collections and read their own writes,
   which Firestore client transactions cannot do (and they fail offline). Transactions
@@ -264,7 +281,12 @@ app. The product-level summary is REQUIREMENTS §3.
 * Every batch also rewrites the marker document `users/{uid}/meta/commit`. The next batch is
   submitted only after the marker shows the previous one in the local cache, because some
   platform plugins (Android) pass concurrent batches to the native SDK in any order.
-* `firestore.rules` lets a signed-in user read and write `users/{their uid}/**` only.
+* `users/{uid}` itself is the profile document written by `UserProfileRepository`: `email`,
+  `displayName`, `emailVerified`, `signInMethods` (`password`, `google`), `createdAt` and
+  `lastSignInAt`. It is updated whenever a usable user's methods or sign-in time change.
+* `firestore.rules` lets a user read and write `users/{their uid}` and its sub-collections
+  only when their token has `email_verified` (or they are a legacy anonymous user). The
+  profile may hold only the fields above and its `email` must match the token.
 * Physical location: the Firestore database (`asia-south1`) and Firestore's local cache on
   the device (IndexedDB on the web).
 
