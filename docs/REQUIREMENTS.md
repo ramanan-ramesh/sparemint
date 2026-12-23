@@ -207,6 +207,10 @@ record is in ARCHITECTURE §13.
 * **R-REV-6** "Recently processed" shows the last **30** applied items. Their category can be
   changed (moving the amount between categories) and a cash withdrawal can be counted as
   cash spending. The list is a convenience only and is never used in calculations.
+* **R-REV-7** A category is chosen with a searchable drop-down, not a horizontal list. The user can
+  create a category from the search text, and **Split across categories** divides one expense
+  between several categories; the parts must add up to the amount and each part counts towards
+  its own category.
 
 ### 4.6 Goals and savings
 
@@ -311,6 +315,7 @@ record is in ARCHITECTURE §13.
 | --- | --- |
 | Accounting rules, reconciliation, currencies, reporting day | `test/events/accounting_test.dart` |
 | Consistency check, inbox order | `test/events/aggregate_audit_test.dart` |
+| Category picker, search and creation | `test/ingestion/category_picker_test.dart` |
 | Parsing, OTP filter, categorisation, rule precedence | `test/ingestion/parsing_and_categorization_test.dart` |
 | Review decisions, corrections, transfers, card payments, privacy | `test/ingestion/reconciliation_test.dart` |
 | Checkpoints, resume, restart, partial failure, overlap, duplicates | `test/ingestion/checkpoint_sync_test.dart` |

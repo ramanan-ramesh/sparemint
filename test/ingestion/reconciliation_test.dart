@@ -60,6 +60,42 @@ void main() {
       expect(inbox.recent.single.autoApplied, isTrue);
     });
 
+    test('an expense can be split between categories', () async {
+      await ingest('Rs.800.00 spent on Axis Bank Card XX4321 at GREEN LEAF.');
+      final item = await onlyPending();
+
+      await expectLater(
+        h.review.resolve(
+          item.id,
+          const ReviewDecision(
+            eventType: FinancialEventType.creditCardPurchase,
+            categorySplits: {'groceries': 500, 'health': 500},
+          ),
+        ),
+        throwsA(isA<ReviewException>()),
+      );
+
+      await h.review.resolve(
+        item.id,
+        const ReviewDecision(
+          eventType: FinancialEventType.creditCardPurchase,
+          categorySplits: {'groceries': 50000, 'health': 30000},
+        ),
+      );
+      var month = await h.month();
+      expect(month.expense, 80000);
+      expect(month.dimension(Metrics.expenseCategoryPrefix), {
+        'groceries': 50000,
+        'health': 30000,
+      });
+      expect((await h.review.inbox()).recent.single.splits.length, 2);
+
+      await h.review.recategorize(item.id, 'food');
+      month = await h.month();
+      expect(month.expense, 80000);
+      expect(month.dimension(Metrics.expenseCategoryPrefix), {'food': 80000});
+    });
+
     test('an unknown merchant waits for review and teaches a rule', () async {
       const first = 'Rs.800.00 spent on Axis Bank Card XX4321 at GREEN LEAF.';
       expect(await ingest(first), IngestionOutcome.queuedForReview);

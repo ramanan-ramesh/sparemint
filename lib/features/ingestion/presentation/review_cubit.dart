@@ -14,9 +14,9 @@ import '../../investments/domain/investment_holding.dart';
 import '../application/review_rules.dart';
 import '../application/review_service.dart';
 import '../data/statement_import_source.dart';
-import '../domain/categories.dart';
 import '../domain/financial_message_parser.dart';
 import '../domain/review_models.dart';
+import 'category_picker.dart';
 
 class ReviewData {
   const ReviewData({
@@ -198,14 +198,12 @@ class ReviewActions {
               : allowed.first,
           options: {for (final type in allowed) type: typeLabel(type)},
         ),
-        ChoiceSpec<String>(
-          'category',
-          'Category',
-          initial: item.suggestedCategoryId,
-          options: {
-            for (final category in Categories.all) category.id: category.label,
-          },
-          noneLabel: 'Unclassified',
+        categoryField(
+          context,
+          initial: CategoryChoice(categoryId: item.suggestedCategoryId),
+          totalMinor: item.amountMinor,
+          currency: item.currency,
+          title: item.merchantName,
           visibleWhen: (values) => typeOf(values)?.usesCategory ?? false,
         ),
         if (goals.isNotEmpty)
@@ -278,16 +276,20 @@ class ReviewActions {
             'Remember for ${item.merchantName ?? 'this payee'}',
             subtitle: 'Applies the same answer automatically next time',
             initial: true,
+            visibleWhen: (values) =>
+                (values['category'] as CategoryChoice?)?.isSplit != true,
           ),
       ],
     );
     if (values == null || !context.mounted) return;
+    final choice = values['category'] as CategoryChoice?;
     await resolve(
       context,
       item,
       ReviewDecision(
         eventType: values['type']! as FinancialEventType,
-        categoryId: values['category'] as String?,
+        categoryId: choice?.isSplit == true ? null : choice?.categoryId,
+        categorySplits: choice?.splits ?? const {},
         goalId: values['goal'] as String?,
         savingsAllocationId: values['savings'] as String?,
         creditCardId: values['card'] as String?,
@@ -312,33 +314,38 @@ class ReviewActions {
           '${Money.format(activity.amountMinor, activity.currency)} from the '
           'old category to the new one.',
       fields: [
-        ChoiceSpec<String>(
-          'category',
-          'Category',
+        categoryField(
+          context,
+          initial: CategoryChoice(
+            categoryId: activity.categoryId,
+            splits: activity.splits,
+          ),
+          totalMinor: activity.amountMinor,
+          currency: activity.currency,
+          title: activity.title,
           required: true,
-          initial: Categories.all.any((c) => c.id == activity.categoryId)
-              ? activity.categoryId
-              : null,
-          options: {
-            for (final category in Categories.all) category.id: category.label,
-          },
         ),
         if (activity.merchantKey != null)
           SwitchSpec(
             'remember',
             'Remember for ${activity.title}',
             initial: true,
+            visibleWhen: (values) =>
+                (values['category'] as CategoryChoice?)?.isSplit != true,
           ),
       ],
     );
     if (values == null || !context.mounted) return;
+    final choice = values['category']! as CategoryChoice;
     await runAction(
       context,
-      () => services.review.recategorize(
-        activity.id,
-        values['category']! as String,
-        rememberRule: values['remember'] as bool? ?? false,
-      ),
+      () => choice.isSplit
+          ? services.review.splitCategories(activity.id, choice.splits)
+          : services.review.recategorize(
+              activity.id,
+              choice.categoryId!,
+              rememberRule: values['remember'] as bool? ?? false,
+            ),
       success: 'Category updated',
     );
   }
@@ -455,13 +462,16 @@ class ReviewActions {
           'Where',
           visibleWhen: (values) => typeOf(values)?.usesCategory ?? false,
         ),
-        ChoiceSpec<String>(
+        CustomSpec<String?>(
           'category',
           'Category',
-          options: {
-            for (final category in Categories.all) category.id: category.label,
-          },
-          noneLabel: 'Unclassified',
+          initial: null,
+          builder: (context, value, onChanged) => CategorySearchField(
+            value: value,
+            onChanged: onChanged,
+            onCreate: services.categories.add,
+            emptyHint: 'Search, or leave unclassified',
+          ),
           visibleWhen: (values) => typeOf(values)?.usesCategory ?? false,
         ),
         ChoiceSpec<String>(
@@ -503,6 +513,40 @@ class ReviewActions {
         at: services.instantFor(values['date'] as DateTime?),
       ),
       success: 'Added',
+    );
+  }
+
+  /// The category field of a review form: a searchable drop-down that can
+  /// also split the amount across categories.
+  static CustomSpec<CategoryChoice> categoryField(
+    BuildContext context, {
+    required CategoryChoice initial,
+    required int totalMinor,
+    required String currency,
+    String? title,
+    bool required = false,
+    bool Function(Map<String, Object?> values)? visibleWhen,
+  }) {
+    final categories = context.read<AppServices>().categories;
+    return CustomSpec<CategoryChoice>(
+      'category',
+      'Category',
+      initial: initial,
+      visibleWhen: visibleWhen,
+      validator: required
+          ? (choice) => choice.isSplit || choice.categoryId != null
+                ? null
+                : 'Choose a category.'
+          : null,
+      builder: (context, value, onChanged) => CategoryChoiceField(
+        value: value,
+        onChanged: onChanged,
+        totalMinor: totalMinor,
+        currency: currency,
+        title: title,
+        required: required,
+        onCreate: categories.add,
+      ),
     );
   }
 }

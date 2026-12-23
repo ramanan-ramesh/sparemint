@@ -23,6 +23,7 @@ class Collections {
   String get recentActivity => _path('recentActivity');
   String get merchants => _path('merchants');
   String get categoryRules => _path('categoryRules');
+  String get customCategories => _path('customCategories');
 
   String get goals => _path('goals');
   String get goalBudgetItems => _path('goalBudgetItems');
@@ -55,6 +56,7 @@ class Collections {
     recentActivity,
     merchants,
     categoryRules,
+    customCategories,
     goals,
     goalBudgetItems,
     goalContributions,

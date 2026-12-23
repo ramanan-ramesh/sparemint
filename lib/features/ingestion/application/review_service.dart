@@ -28,6 +28,7 @@ class ReviewDecision {
   const ReviewDecision({
     required this.eventType,
     this.categoryId,
+    this.categorySplits = const {},
     this.goalId,
     this.goalBudgetItemId,
     this.savingsAllocationId,
@@ -40,6 +41,10 @@ class ReviewDecision {
 
   final FinancialEventType eventType;
   final String? categoryId;
+
+  /// Divides an expense between categories. Must add up to the amount and
+  /// replaces [categoryId]; a rule is never remembered for a split.
+  final Map<String, int> categorySplits;
   final String? goalId;
   final String? goalBudgetItemId;
   final String? savingsAllocationId;
@@ -133,6 +138,9 @@ class ReviewService {
       throw const ReviewException('Choose the goal or savings pot.');
     }
 
+    final splits = type.usesCategory
+        ? _validSplits(decision.categorySplits, entry.amountMinor)
+        : const <String, int>{};
     final counterpart = item.counterpartFingerprint == null
         ? null
         : await _processor.find(tx, item.counterpartFingerprint!);
@@ -150,7 +158,10 @@ class ReviewService {
       final updated = entry.copyWith(
         eventType: type,
         direction: entry.direction,
-        categoryId: type.usesCategory ? decision.categoryId : null,
+        categoryId: type.usesCategory
+            ? (splits.isEmpty ? decision.categoryId : _largest(splits))
+            : null,
+        categorySplits: splits,
         merchantId: type.usesCategory ? item.merchantId : null,
         goalId:
             type.isSpending ||
@@ -192,7 +203,9 @@ class ReviewService {
     }
 
     _repository.deletePending(tx, itemId);
-    if (decision.rememberRule) await _rememberRule(tx, item, applied);
+    if (decision.rememberRule && splits.isEmpty) {
+      await _rememberRule(tx, item, applied);
+    }
     await _repository.rememberActivity(
       tx,
       _activityOf(applied, item.merchantName, item.merchantKey),
@@ -220,6 +233,7 @@ class ReviewService {
         direction: EventDirection.outflow,
         counterAccountId: incoming.accountId,
         categoryId: null,
+        categorySplits: {},
         merchantId: null,
         goalId: null,
         goalBudgetItemId: null,
@@ -258,7 +272,7 @@ class ReviewService {
     final corrected = await _processor.correct(
       tx,
       fingerprint,
-      (current) => current.copyWith(categoryId: categoryId),
+      (current) => current.copyWith(categoryId: categoryId, categorySplits: {}),
     );
     final recent = (await _repository.recentActivity(
       tx,
@@ -272,6 +286,52 @@ class ReviewService {
       await _putMerchantRule(tx, recent.merchantKey!, corrected);
     }
   });
+
+  /// Divides an applied expense between several categories. The old
+  /// contribution is reversed and the split applied.
+  Future<void> splitCategories(String fingerprint, Map<String, int> splits) =>
+      _store.runTransaction((tx) async {
+        final entry = await _processor.find(tx, fingerprint);
+        if (entry == null ||
+            !entry.isApplied ||
+            !entry.eventType.usesCategory) {
+          throw const ReviewException('This event can no longer be split.');
+        }
+        final valid = _validSplits(splits, entry.amountMinor);
+        final corrected = await _processor.correct(
+          tx,
+          fingerprint,
+          (current) => current.copyWith(
+            categoryId: valid.isEmpty ? current.categoryId : _largest(valid),
+            categorySplits: valid,
+          ),
+        );
+        final recent = (await _repository.recentActivity(
+          tx,
+        )).where((activity) => activity.id == fingerprint).firstOrNull;
+        if (recent == null) return;
+        await _repository.rememberActivity(
+          tx,
+          _activityOf(corrected, recent.title, recent.merchantKey),
+        );
+      });
+
+  /// Drops empty parts. One part is just a category; several must add up to
+  /// [total].
+  Map<String, int> _validSplits(Map<String, int> splits, int total) {
+    final parts = {
+      for (final part in splits.entries)
+        if (part.value > 0) part.key: part.value,
+    };
+    if (parts.length < 2) return const {};
+    if (parts.values.fold(0, (sum, value) => sum + value) != total) {
+      throw const ReviewException('The split must add up to the full amount.');
+    }
+    return parts;
+  }
+
+  String _largest(Map<String, int> splits) =>
+      splits.entries.reduce((a, b) => b.value > a.value ? b : a).key;
 
   /// Counts a cash withdrawal as spending. A withdrawal is a movement from
   /// the bank to cash until the user says the cash was spent; purchases are
@@ -401,6 +461,7 @@ class ReviewService {
     eventType: entry.eventType,
     processedAt: _clock.nowUtc(),
     categoryId: entry.categoryId,
+    splits: entry.categorySplits,
     merchantKey: merchantKey,
   );
 

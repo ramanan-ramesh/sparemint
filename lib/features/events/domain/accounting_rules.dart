@@ -70,9 +70,18 @@ class AccountingRules {
     );
 
     void spending(int signed) {
-      final category = entry.categoryId ?? Metrics.unclassifiedCategory;
       metric(Metrics.expenseTotal, signed);
-      metric('${Metrics.expenseCategoryPrefix}$category', signed);
+      if (entry.categorySplits.isEmpty) {
+        final category = entry.categoryId ?? Metrics.unclassifiedCategory;
+        metric('${Metrics.expenseCategoryPrefix}$category', signed);
+      } else {
+        for (final part in entry.categorySplits.entries) {
+          metric(
+            '${Metrics.expenseCategoryPrefix}${part.key}',
+            signed < 0 ? -part.value : part.value,
+          );
+        }
+      }
       if (entry.merchantId != null) {
         monthly('${Metrics.expenseMerchantPrefix}${entry.merchantId}', signed);
       }

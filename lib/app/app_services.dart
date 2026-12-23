@@ -12,6 +12,7 @@ import '../features/goals/data/goal_repository.dart';
 import '../features/ingestion/application/ingestion_pipeline.dart';
 import '../features/ingestion/application/review_service.dart';
 import '../features/ingestion/application/sync_engine.dart';
+import '../features/ingestion/data/category_repository.dart';
 import '../features/ingestion/data/ingestion_repository.dart';
 import '../features/ingestion/data/push_message_source.dart';
 import '../features/ingestion/domain/financial_message_parser.dart';
@@ -59,6 +60,7 @@ class AppServices {
       ids: ids,
     );
     ingestion = IngestionRepository(store, collections);
+    categories = CategoryRepository(store, collections, ids);
     pipeline = IngestionPipeline(
       store: store,
       accounts: accounts,
@@ -124,9 +126,11 @@ class AppServices {
   late final InvestmentRepository investmentRepository;
   late final InvestmentService investments;
   late final IngestionRepository ingestion;
+  late final CategoryRepository categories;
   late final IngestionPipeline pipeline;
   late final SyncEngine sync;
   late final PushMessageSource pasteSource;
+
   late final ReviewService review;
   late final SalaryService salary;
   late final InsightsService insights;

@@ -4,7 +4,9 @@ import 'package:sparemint/app/app.dart';
 import 'package:sparemint/app/app_services.dart';
 import 'package:sparemint/app/sample_data.dart';
 import 'package:sparemint/core/clock.dart';
+import 'package:sparemint/features/ingestion/presentation/category_picker.dart';
 import 'package:sparemint/features/ingestion/presentation/review_screen.dart';
+import 'package:sparemint/shared/widgets/components.dart';
 
 import '../support/test_store.dart';
 
@@ -107,10 +109,31 @@ void main() {
     expect(find.text('To review (4)'), findsOneWidget);
 
     await scrollReviewTo(tester, find.text('Priya S'));
-    final chip = find.widgetWithText(ActionChip, 'Groceries').first;
-    await tester.ensureVisible(chip);
+    final card = find.ancestor(
+      of: find.text('Priya S'),
+      matching: find.byType(AppCard),
+    );
+    final picker = find.descendant(
+      of: card,
+      matching: find.byType(CategorySearchField),
+    );
+    final field = find.descendant(
+      of: picker,
+      matching: find.byType(TextFormField),
+    );
+    await tester.ensureVisible(field);
     await tester.pumpAndSettle();
-    await tester.tap(chip);
+    expect(
+      find.descendant(of: card, matching: find.byType(ActionChip)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('Split across categories')),
+      findsOneWidget,
+    );
+    await tester.enterText(field, 'groc');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groceries'));
     await tester.pumpAndSettle();
 
     final inbox = await tester.runAsync(services.review.inbox);

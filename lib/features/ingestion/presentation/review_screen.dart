@@ -11,6 +11,7 @@ import '../application/ingestion_pipeline.dart';
 import '../application/review_service.dart';
 import '../domain/categories.dart';
 import '../domain/review_models.dart';
+import 'category_picker.dart';
 import 'review_cubit.dart';
 
 /// The review inbox. It shows what needs a decision, not a history: an
@@ -126,12 +127,6 @@ class _PendingCardState extends State<_PendingCard> {
     final quick = ReviewActions.quickActions(item, widget.data);
     final needsCategory =
         item.suggestedType.usesCategory && item.suggestedCategoryId == null;
-    final categories = [...Categories.all]
-      ..sort((a, b) {
-        if (a.id == item.suggestedCategoryId) return -1;
-        if (b.id == item.suggestedCategoryId) return 1;
-        return 0;
-      });
 
     return AnimatedOpacity(
       opacity: _busy ? 0.5 : 1,
@@ -204,27 +199,26 @@ class _PendingCardState extends State<_PendingCard> {
               ),
             const SizedBox(height: 10),
             if (needsCategory)
-              SizedBox(
-                height: 40,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: categories.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 6),
-                  itemBuilder: (context, index) {
-                    final category = categories[index];
-                    final visual = Visuals.category(category.id);
-                    return ActionChip(
-                      avatar: Icon(visual.icon, size: 18, color: visual.color),
-                      label: Text(category.label),
-                      onPressed: () => _run(
-                        () => ReviewActions.resolve(
-                          context,
-                          item,
-                          ReviewDecision(
-                            eventType: item.suggestedType,
-                            categoryId: category.id,
-                            rememberRule: item.merchantKey != null,
-                          ),
+              AbsorbPointer(
+                absorbing: _busy,
+                child: CategoryChoiceField(
+                  value: CategoryChoice(categoryId: item.suggestedCategoryId),
+                  totalMinor: item.amountMinor,
+                  currency: item.currency,
+                  title: item.merchantName,
+                  onCreate: services.categories.add,
+                  onChanged: (choice) {
+                    if (!choice.isSplit && choice.categoryId == null) return;
+                    _run(
+                      () => ReviewActions.resolve(
+                        context,
+                        item,
+                        ReviewDecision(
+                          eventType: item.suggestedType,
+                          categoryId: choice.categoryId,
+                          categorySplits: choice.splits,
+                          rememberRule:
+                              !choice.isSplit && item.merchantKey != null,
                         ),
                       ),
                     );
@@ -381,7 +375,10 @@ class _RecentTile extends StatelessWidget {
       ),
       subtitle: Text(
         [
-          if (type.usesCategory) Categories.label(activity.categoryId),
+          if (type.usesCategory)
+            activity.splits.isEmpty
+                ? Categories.label(activity.categoryId)
+                : activity.splits.keys.map(Categories.label).join(' + '),
           formatDay(activity.occurredAt, services.localOffset),
           if (activity.autoApplied) 'by rule',
         ].join(' · '),

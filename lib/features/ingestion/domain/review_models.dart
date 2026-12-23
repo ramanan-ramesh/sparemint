@@ -232,6 +232,7 @@ class RecentActivity {
     required this.eventType,
     required this.processedAt,
     this.categoryId,
+    this.splits = const {},
     this.merchantKey,
     this.autoApplied = false,
   });
@@ -249,6 +250,7 @@ class RecentActivity {
     ),
     processedAt: dateFromJson(json['processedAt'])!,
     categoryId: json['categoryId'] as String?,
+    splits: intMapFromJson(json['splits']),
     merchantKey: json['merchantKey'] as String?,
     autoApplied: json['autoApplied'] as bool? ?? false,
   );
@@ -264,6 +266,9 @@ class RecentActivity {
   final FinancialEventType eventType;
   final DateTime processedAt;
   final String? categoryId;
+
+  /// Amount per category when the expense is split; empty otherwise.
+  final Map<String, int> splits;
   final String? merchantKey;
   final bool autoApplied;
 
@@ -276,6 +281,7 @@ class RecentActivity {
     'eventType': eventType.name,
     'processedAt': dateToJson(processedAt),
     'categoryId': categoryId,
+    'splits': splits.isEmpty ? null : splits,
     'merchantKey': merchantKey,
     'autoApplied': autoApplied,
   };

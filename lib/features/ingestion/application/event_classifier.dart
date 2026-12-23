@@ -27,6 +27,7 @@ class ClassificationContext {
             .where(
               (account) =>
                   account.kind != AccountKind.cashWallet &&
+                  account.isActive &&
                   account.last4.isNotEmpty &&
                   account.last4 == last4,
             )
@@ -35,7 +36,10 @@ class ClassificationContext {
   CreditCard? cardByLast4(String? last4) => last4 == null
       ? null
       : cards
-            .where((card) => card.last4.isNotEmpty && card.last4 == last4)
+            .where(
+              (card) =>
+                  card.isActive && card.last4.isNotEmpty && card.last4 == last4,
+            )
             .firstOrNull;
 }
 

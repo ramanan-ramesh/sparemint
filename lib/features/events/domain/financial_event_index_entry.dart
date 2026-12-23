@@ -22,6 +22,7 @@ class FinancialEventIndexEntry {
     this.creditCardId,
     this.merchantId,
     this.categoryId,
+    this.categorySplits = const {},
     this.goalId,
     this.goalBudgetItemId,
     this.savingsAllocationId,
@@ -63,6 +64,7 @@ class FinancialEventIndexEntry {
         creditCardId: json['creditCardId'] as String?,
         merchantId: json['merchantId'] as String?,
         categoryId: json['categoryId'] as String?,
+        categorySplits: intMapFromJson(json['categorySplits']),
         goalId: json['goalId'] as String?,
         goalBudgetItemId: json['goalBudgetItemId'] as String?,
         savingsAllocationId: json['savingsAllocationId'] as String?,
@@ -101,6 +103,11 @@ class FinancialEventIndexEntry {
   final String? creditCardId;
   final String? merchantId;
   final String? categoryId;
+
+  /// Amount per category when one expense is divided between categories.
+  /// Empty when the whole amount belongs to [categoryId]; otherwise the parts
+  /// add up to [amountMinor].
+  final Map<String, int> categorySplits;
   final String? goalId;
   final String? goalBudgetItemId;
   final String? savingsAllocationId;
@@ -137,6 +144,7 @@ class FinancialEventIndexEntry {
     Object? creditCardId = _keep,
     Object? merchantId = _keep,
     Object? categoryId = _keep,
+    Map<String, int>? categorySplits,
     Object? goalId = _keep,
     Object? goalBudgetItemId = _keep,
     Object? savingsAllocationId = _keep,
@@ -171,6 +179,7 @@ class FinancialEventIndexEntry {
       creditCardId: pick(creditCardId, this.creditCardId),
       merchantId: pick(merchantId, this.merchantId),
       categoryId: pick(categoryId, this.categoryId),
+      categorySplits: categorySplits ?? this.categorySplits,
       goalId: pick(goalId, this.goalId),
       goalBudgetItemId: pick(goalBudgetItemId, this.goalBudgetItemId),
       savingsAllocationId: pick(savingsAllocationId, this.savingsAllocationId),
@@ -207,6 +216,7 @@ class FinancialEventIndexEntry {
     'creditCardId': creditCardId,
     'merchantId': merchantId,
     'categoryId': categoryId,
+    'categorySplits': categorySplits.isEmpty ? null : categorySplits,
     'goalId': goalId,
     'goalBudgetItemId': goalBudgetItemId,
     'savingsAllocationId': savingsAllocationId,
