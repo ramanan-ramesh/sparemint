@@ -77,9 +77,11 @@ class HomeCubit extends StoreCubit<HomeData> {
       months: months,
       cashMinor: accounts
           .where((account) => account.currency == currency)
+          .where((account) => account.countsInTotals)
           .fold(0, (sum, account) => sum + account.balanceMinor),
       outstandingMinor: cards
           .where((card) => card.currency == currency)
+          .where((card) => card.countsInTotals)
           .fold(0, (sum, card) => sum + card.outstandingMinor),
       investmentsMinor: portfolio.byCurrency[currency]?.valueMinor ?? 0,
       goals: open.take(3).toList(),
