@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
@@ -37,12 +39,12 @@ class InsightsCubit extends StoreCubit<InsightsData> {
 
   void setRange(ReportRange range) {
     _range = range;
-    refresh();
+    unawaited(refresh());
   }
 
   void setCurrency(String currency) {
     _currency = currency;
-    refresh();
+    unawaited(refresh());
   }
 
   @override
@@ -118,7 +120,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       final merchants =
           period.dimension(Metrics.expenseMerchantPrefix).entries.toList()
             ..sort((a, b) => b.value.compareTo(a.value));
-      final rate = period.savingsRate;
+      final invested = period.metric(Metrics.investmentContributionTotal);
 
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
@@ -188,32 +190,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
                       BarDatum(barLabel(point), point.expense),
                   ],
                 ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: StatTile(
-                        label: 'Income',
-                        value: money(period.income),
-                      ),
-                    ),
-                    Expanded(
-                      child: StatTile(
-                        label: 'Kept',
-                        value: money(period.netSavings, signed: true),
-                        color: Visuals.gain(period.netSavings, scheme),
-                      ),
-                    ),
-                    Expanded(
-                      child: StatTile(
-                        label: 'Savings rate',
-                        value: rate == null
-                            ? '–'
-                            : '${(rate * 100).toStringAsFixed(0)}%',
-                      ),
-                    ),
-                  ],
-                ),
               ],
             ),
           ),
@@ -250,34 +226,25 @@ class _InsightsScreenState extends State<InsightsScreen> {
               ),
             ),
           ],
-          const SectionHeader('Saving and investing'),
-          AppCard(
-            child: Row(
-              children: [
-                Expanded(
-                  child: StatTile(
-                    label: 'Set aside',
-                    value: money(period.savingsContributions),
+          if (invested != 0 || period.investmentReturns != 0) ...[
+            const SectionHeader('Investing'),
+            AppCard(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: StatTile(label: 'Invested', value: money(invested)),
                   ),
-                ),
-                Expanded(
-                  child: StatTile(
-                    label: 'Invested',
-                    value: money(
-                      period.metric(Metrics.investmentContributionTotal),
+                  Expanded(
+                    child: StatTile(
+                      label: 'Realised returns',
+                      value: money(period.investmentReturns, signed: true),
+                      color: Visuals.gain(period.investmentReturns, scheme),
                     ),
                   ),
-                ),
-                Expanded(
-                  child: StatTile(
-                    label: 'Realised returns',
-                    value: money(period.investmentReturns, signed: true),
-                    color: Visuals.gain(period.investmentReturns, scheme),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
           const SectionHeader('Insights'),
           if (data.insights.isEmpty)
             Text(

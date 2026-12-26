@@ -7,7 +7,6 @@ import 'package:sparemint/app/app.dart';
 import 'package:sparemint/app/app_services.dart';
 import 'package:sparemint/core/clock.dart';
 import 'package:sparemint/features/accounts/domain/bank_account.dart';
-import 'package:sparemint/features/accounts/domain/billing_cycle.dart';
 import 'package:sparemint/features/accounts/domain/bank_catalogue.dart';
 import 'package:sparemint/features/accounts/domain/instrument_identifier.dart';
 import 'package:sparemint/features/accounts/presentation/bank_selector.dart';
@@ -87,19 +86,12 @@ void main() {
     expect(find.text('What kind of account is it?'), findsOneWidget);
 
     await _tap(tester, find.text('Salary'));
-    expect(find.text('What is the balance right now?'), findsOneWidget);
-
-    expect(find.text('Currency'), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Current balance'),
-      '120000',
+    expect(
+      find.text('Does this look right?'),
+      findsOneWidget,
+      reason: 'no balance is asked for',
     );
-    await tester.pumpAndSettle();
-    expect(find.text('1,20,000'), findsOneWidget, reason: 'Indian grouping');
-    expect(find.text('₹1,20,000'), findsOneWidget, reason: 'on the card');
-    await tester.pump(const Duration(milliseconds: 750));
-    await tester.pumpAndSettle();
-    expect(find.text('Does this look right?'), findsOneWidget);
+    expect(find.text('Currency'), findsOneWidget);
     await _tap(tester, find.text('Save'));
 
     expect(find.text('Bank accounts'), findsOneWidget);
@@ -107,26 +99,28 @@ void main() {
     expect(account.name, 'HDFC Bank Salary');
     expect(account.last4, '1234');
     expect(account.kind, AccountKind.salary);
-    expect(account.balanceMinor, 12000000);
 
     await _tap(tester, find.byType(FinancialInstrumentPreview));
-    expect(find.text('Tap the card to turn it over.'), findsOneWidget);
-    await _tap(tester, find.byType(FinancialInstrumentPreview));
-    expect(find.text('ACCOUNT DETAILS'), findsOneWidget);
+    expect(
+      find.textContaining('Only the last 4 digits are kept'),
+      findsOneWidget,
+    );
+    expect(find.text('Balance'), findsNothing);
 
     await _tap(tester, find.text('Edit'));
     expect(find.text('Change what you need'), findsOneWidget);
-    await _tap(tester, find.byTooltip('Edit balance'));
-    expect(find.text('Currency'), findsNothing);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Current balance'),
-      '95000.75',
+    expect(
+      find.text('Currency'),
+      findsNothing,
+      reason: 'the currency is fixed once the account exists',
     );
-    await _tap(tester, find.text('Done'));
+    await _tap(tester, find.byTooltip('Edit type'));
+    await _tap(tester, find.text('Savings'));
     await _tap(tester, find.text('Save'));
 
     account = (await tester.runAsync(services.accounts.accounts))!.single;
-    expect(account.balanceMinor, 9500075);
+    expect(account.kind, AccountKind.savings);
+    expect(account.name, 'HDFC Bank Savings');
     expect(account.last4, '1234');
 
     await _tap(tester, find.text('Deactivate'));
@@ -135,7 +129,6 @@ void main() {
     account = (await tester.runAsync(services.accounts.accounts))!.single;
     expect(account.isActive, isFalse);
   });
-
   testWidgets('a complete card number is checked, masked and never kept', (
     tester,
   ) async {
@@ -171,8 +164,8 @@ void main() {
     await _tap(tester, find.text('Check number'));
     expect(
       find.text('XXXX XXXX XXXX 1111'),
-      findsOneWidget,
-      reason: 'the full input has been discarded and only the card remains',
+      findsWidgets,
+      reason: 'the full input has been discarded and only the mask remains',
     );
     expect(
       find.widgetWithText(TextField, 'Full card number'),
@@ -182,21 +175,10 @@ void main() {
     expect(find.textContaining('4111'), findsNothing);
 
     expect(
-      find.text('How much do you currently owe on this card?'),
+      find.text('Does this look right?'),
       findsOneWidget,
+      reason: 'neither dues nor a billing cycle are asked for',
     );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Amount currently owed'),
-      '12500.50',
-    );
-    await tester.pump(const Duration(milliseconds: 750));
-    await tester.pumpAndSettle();
-
-    expect(find.text('BILLING'), findsOneWidget, reason: 'the card turned');
-    await _tap(tester, find.text('12'));
-    await _tap(tester, find.text('2'));
-
-    expect(find.text('Statement on day 12, due on day 2'), findsOneWidget);
     await _tap(tester, find.text('Save'));
 
     expect(find.text('Bank accounts'), findsOneWidget);
@@ -204,16 +186,10 @@ void main() {
     final card = (await tester.runAsync(services.accounts.cards))!.single;
     expect(card.last4, '1111');
     expect(card.numberEntryMode, AccountNumberEntryMode.fullNumber);
-    expect(card.outstandingMinor, 1250050);
-    expect(
-      card.billingCycle,
-      const BillingCycleDetails(statementDay: 12, paymentDueDay: 2),
-    );
     expect(jsonEncode(card.toJson()), isNot(contains(number)));
     expect(recorder.seen, isNotEmpty);
     expect(recorder.seen.join('\n'), isNot(contains(number)));
   });
-
   testWidgets('a wide window shows the card beside the input, in dark too', (
     tester,
   ) async {

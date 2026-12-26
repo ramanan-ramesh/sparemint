@@ -3,9 +3,9 @@ import 'financial_event_type.dart';
 
 const Object _keep = Object();
 
-/// Compact per-event metadata used for dedupe, reconciliation, correction and
-/// reversal. It deliberately holds no message text or description and is not
-/// a transaction history.
+/// Compact per-event metadata used for dedupe, correction and reversal. It
+/// deliberately holds no message text or description and is not a
+/// transaction history.
 class FinancialEventIndexEntry {
   FinancialEventIndexEntry({
     required this.eventFingerprint,
@@ -18,19 +18,13 @@ class FinancialEventIndexEntry {
     this.sourceIds = const [],
     this.referenceHash,
     this.accountId,
-    this.counterAccountId,
     this.creditCardId,
     this.merchantId,
     this.categoryId,
     this.categorySplits = const {},
-    this.goalId,
-    this.goalBudgetItemId,
-    this.savingsAllocationId,
+    this.tags = const [],
     this.investmentId,
     this.investmentType,
-    this.statementId,
-    this.reconciliationGroupId,
-    this.appliesToLiability = true,
     this.dividendReinvested = false,
     this.gainMinor,
     this.processingStatus = ProcessingStatus.pendingReview,
@@ -60,19 +54,13 @@ class FinancialEventIndexEntry {
           EventDirection.outflow,
         ),
         accountId: json['accountId'] as String?,
-        counterAccountId: json['counterAccountId'] as String?,
         creditCardId: json['creditCardId'] as String?,
         merchantId: json['merchantId'] as String?,
         categoryId: json['categoryId'] as String?,
         categorySplits: intMapFromJson(json['categorySplits']),
-        goalId: json['goalId'] as String?,
-        goalBudgetItemId: json['goalBudgetItemId'] as String?,
-        savingsAllocationId: json['savingsAllocationId'] as String?,
+        tags: stringListFromJson(json['tags']),
         investmentId: json['investmentId'] as String?,
         investmentType: json['investmentType'] as String?,
-        statementId: json['statementId'] as String?,
-        reconciliationGroupId: json['reconciliationGroupId'] as String?,
-        appliesToLiability: json['appliesToLiability'] as bool? ?? true,
         dividendReinvested: json['dividendReinvested'] as bool? ?? false,
         gainMinor: json['gainMinor'] as int?,
         processingStatus: enumFromJson(
@@ -96,10 +84,10 @@ class FinancialEventIndexEntry {
   final String currency;
   final FinancialEventType eventType;
   final EventDirection direction;
-  final String? accountId;
 
-  /// Receiving own account of a transfer or cash withdrawal.
-  final String? counterAccountId;
+  /// The account or card the event was paid with, when it is one of the
+  /// user's own.
+  final String? accountId;
   final String? creditCardId;
   final String? merchantId;
   final String? categoryId;
@@ -108,19 +96,12 @@ class FinancialEventIndexEntry {
   /// Empty when the whole amount belongs to [categoryId]; otherwise the parts
   /// add up to [amountMinor].
   final Map<String, int> categorySplits;
-  final String? goalId;
-  final String? goalBudgetItemId;
-  final String? savingsAllocationId;
+
+  /// Free-form labels, such as a trip or a project, added next to the
+  /// category. They never change what counts in a category.
+  final List<String> tags;
   final String? investmentId;
   final String? investmentType;
-  final String? statementId;
-
-  /// Shared by entries that describe one real-world movement from two sides.
-  final String? reconciliationGroupId;
-
-  /// False for the second leg of a reconciled card payment so that the
-  /// liability is reduced exactly once.
-  final bool appliesToLiability;
   final bool dividendReinvested;
 
   /// Realised gain or loss carried by an investment withdrawal.
@@ -137,22 +118,17 @@ class FinancialEventIndexEntry {
     List<String>? sourceIds,
     DateTime? occurredAt,
     int? amountMinor,
+    String? currency,
     FinancialEventType? eventType,
     EventDirection? direction,
     Object? accountId = _keep,
-    Object? counterAccountId = _keep,
     Object? creditCardId = _keep,
     Object? merchantId = _keep,
     Object? categoryId = _keep,
     Map<String, int>? categorySplits,
-    Object? goalId = _keep,
-    Object? goalBudgetItemId = _keep,
-    Object? savingsAllocationId = _keep,
+    List<String>? tags,
     Object? investmentId = _keep,
     Object? investmentType = _keep,
-    Object? statementId = _keep,
-    Object? reconciliationGroupId = _keep,
-    bool? appliesToLiability,
     bool? dividendReinvested,
     Object? gainMinor = _keep,
     ProcessingStatus? processingStatus,
@@ -169,28 +145,19 @@ class FinancialEventIndexEntry {
       referenceHash: referenceHash,
       occurredAt: occurredAt ?? this.occurredAt,
       amountMinor: amountMinor ?? this.amountMinor,
-      currency: currency,
+      currency: currency ?? this.currency,
       eventType: type,
       direction:
           direction ??
           (eventType == null ? this.direction : type.defaultDirection),
       accountId: pick(accountId, this.accountId),
-      counterAccountId: pick(counterAccountId, this.counterAccountId),
       creditCardId: pick(creditCardId, this.creditCardId),
       merchantId: pick(merchantId, this.merchantId),
       categoryId: pick(categoryId, this.categoryId),
       categorySplits: categorySplits ?? this.categorySplits,
-      goalId: pick(goalId, this.goalId),
-      goalBudgetItemId: pick(goalBudgetItemId, this.goalBudgetItemId),
-      savingsAllocationId: pick(savingsAllocationId, this.savingsAllocationId),
+      tags: tags ?? this.tags,
       investmentId: pick(investmentId, this.investmentId),
       investmentType: pick(investmentType, this.investmentType),
-      statementId: pick(statementId, this.statementId),
-      reconciliationGroupId: pick(
-        reconciliationGroupId,
-        this.reconciliationGroupId,
-      ),
-      appliesToLiability: appliesToLiability ?? this.appliesToLiability,
       dividendReinvested: dividendReinvested ?? this.dividendReinvested,
       gainMinor: pick(gainMinor, this.gainMinor),
       processingStatus: processingStatus ?? this.processingStatus,
@@ -212,19 +179,13 @@ class FinancialEventIndexEntry {
     'eventType': eventType.name,
     'direction': direction.name,
     'accountId': accountId,
-    'counterAccountId': counterAccountId,
     'creditCardId': creditCardId,
     'merchantId': merchantId,
     'categoryId': categoryId,
     'categorySplits': categorySplits.isEmpty ? null : categorySplits,
-    'goalId': goalId,
-    'goalBudgetItemId': goalBudgetItemId,
-    'savingsAllocationId': savingsAllocationId,
+    'tags': tags.isEmpty ? null : tags,
     'investmentId': investmentId,
     'investmentType': investmentType,
-    'statementId': statementId,
-    'reconciliationGroupId': reconciliationGroupId,
-    'appliesToLiability': appliesToLiability,
     'dividendReinvested': dividendReinvested,
     'gainMinor': gainMinor,
     'processingStatus': processingStatus.name,

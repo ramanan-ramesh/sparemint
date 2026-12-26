@@ -79,6 +79,51 @@ void main() {
     });
   });
 
+  testWidgets('a signed amount takes negative decimals but not zero', (
+    tester,
+  ) async {
+    Map<String, Object?>? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => result = await showFormSheet(
+                context,
+                title: 'Form',
+                fields: const [
+                  AmountSpec(
+                    'amount',
+                    'Amount debited',
+                    currency: 'INR',
+                    allowNegative: true,
+                  ),
+                ],
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    Future<void> submit(String text) async {
+      await tester.enterText(find.byType(TextFormField), text);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+    }
+
+    await submit('0.00');
+    expect(find.text('Enter an amount other than zero'), findsOneWidget);
+    await submit('-2,650.755');
+    expect(find.text('Enter a valid amount'), findsOneWidget);
+    expect(result, isNull);
+    await submit('-2,650.75');
+    expect(result, {'amount': -265075});
+  });
+
   testWidgets('required fields block submission', (tester) async {
     final result = await openForm(tester, const [
       TextSpec('name', 'Name', required: true),

@@ -79,6 +79,9 @@ abstract class MessageSource {
 
   Future<FetchResult> fetch(FetchRequest request);
 
-  /// Re-reads one message for a retry. Null when it is no longer available.
-  Future<SourceMessage?> fetchByNativeId(String nativeId) async => null;
+  /// Messages received at or after [sinceUtc] that are still available,
+  /// oldest first, so that events waiting to be categorised can be
+  /// classified again. Must not advance the checkpoint or consume queued
+  /// messages.
+  Future<List<SourceMessage>> reread(DateTime sinceUtc) async => const [];
 }

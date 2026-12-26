@@ -1,8 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparemint/features/events/domain/financial_aggregate.dart';
 import 'package:sparemint/features/events/domain/financial_event_type.dart';
-import 'package:sparemint/features/goals/domain/financial_goal.dart';
-import 'package:sparemint/features/goals/domain/goal_funding_records.dart';
 import 'package:sparemint/features/insights/application/insights_service.dart';
 import 'package:sparemint/features/insights/domain/insight_rules.dart';
 import 'package:sparemint/features/insights/domain/salary.dart';
@@ -47,25 +45,6 @@ void main() {
         ),
         isNull,
       );
-    });
-
-    test('savings rate compares two quarters', () {
-      final insight = InsightRules.savingsRateChange(
-        quarter: '2026-Q3',
-        current: month('2026-Q3', {
-          Metrics.incomeTotal: 30000000,
-          Metrics.expenseTotal: 21000000,
-        }),
-        previousQuarter: '2026-Q2',
-        previous: month('2026-Q2', {
-          Metrics.incomeTotal: 30000000,
-          Metrics.expenseTotal: 24000000,
-        }),
-      )!;
-      expect(insight.tone, InsightTone.positive);
-      expect(insight.evidence['currentRatePercent'], closeTo(30, 0.001));
-      expect(insight.evidence['previousRatePercent'], closeTo(20, 0.001));
-      expect(insight.message, contains('30%'));
     });
 
     test('a category rising three months in a row is reported', () {
@@ -202,7 +181,6 @@ void main() {
       );
       service = InsightsService(
         aggregates: h.aggregates,
-        goals: h.goals,
         salary: salary,
         investments: h.investments,
         ingestion: h.ingestion,
@@ -240,7 +218,7 @@ void main() {
     });
 
     test(
-      'combines spending, salary, goal, investment and recurring insights',
+      'combines spending, salary, investment and recurring insights',
       () async {
         for (final (monthNumber, amount) in [
           (9, 64900),
@@ -269,16 +247,6 @@ void main() {
           monthlyAmountMinor: 8400000,
           currency: 'INR',
         );
-        final goal = await h.goals.createGoal(
-          name: 'Japan trip',
-          category: GoalCategory.trip,
-          targetMinor: 10000000,
-          currency: 'INR',
-          startDate: DateTime.utc(2026, 6),
-          targetDate: DateTime.utc(2027, 6, 20),
-          plannedContributionMinor: 200000,
-        );
-        await h.goals.contribute(FundingOwner.goal(goal.id), 1000000);
         final fund = await h.investments.createHolding(
           name: 'Index fund',
           type: InvestmentType.mutualFund,
@@ -305,7 +273,6 @@ void main() {
             InsightKind.spendingChange,
             InsightKind.salaryChange,
             InsightKind.spendingVsSalary,
-            InsightKind.goalAtRisk,
             InsightKind.investmentReturnChange,
             InsightKind.recurringExpense,
           ]),
@@ -316,12 +283,6 @@ void main() {
           (insight) => insight.kind == InsightKind.investmentReturnChange,
         );
         expect(returns.evidence, {'current': 600000, 'previous': 300000});
-
-        final atRisk = insights.firstWhere(
-          (insight) => insight.kind == InsightKind.goalAtRisk,
-        );
-        expect(atRisk.evidence['shortfall'], 10000000 - 1000000 - 6 * 200000);
-        expect(atRisk.evidence['requiredMonthly'], 1500000);
 
         final again = await service.insights('INR');
         expect(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../core/clock.dart';
 import '../core/id_generator.dart';
 import '../core/storage/collections.dart';
@@ -7,8 +9,7 @@ import '../features/events/application/aggregate_auditor.dart';
 import '../features/events/application/financial_event_processor.dart';
 import '../features/events/data/aggregate_repository.dart';
 import '../features/events/domain/accounting_rules.dart';
-import '../features/goals/application/goal_service.dart';
-import '../features/goals/data/goal_repository.dart';
+import '../features/ingestion/application/event_classifier.dart';
 import '../features/ingestion/application/ingestion_pipeline.dart';
 import '../features/ingestion/application/review_service.dart';
 import '../features/ingestion/application/sms_auto_importer.dart';
@@ -33,6 +34,7 @@ class AppServices {
     String userId = 'local',
     Duration? localOffset,
     SmsGateway? smsGateway,
+    bool countBuiltInRules = true,
   }) : collections = Collections(userId),
        localOffset = localOffset ?? DateTime.now().timeZoneOffset {
     accounts = AccountsRepository(store, collections);
@@ -43,21 +45,10 @@ class AppServices {
       rules: AccountingRules(reportingOffset: this.localOffset),
     );
     auditor = AggregateAuditor(store, collections, processor.rules);
-    goalRepository = GoalRepository(store, collections);
     investmentRepository = InvestmentRepository(store, collections);
-    goals = GoalService(
-      store: store,
-      repository: goalRepository,
-      processor: processor,
-      clock: clock,
-      ids: ids,
-      holdings: investmentRepository,
-    );
     investments = InvestmentService(
       store: store,
       repository: investmentRepository,
-      goals: goalRepository,
-      aggregates: aggregates,
       processor: processor,
       clock: clock,
       ids: ids,
@@ -71,6 +62,7 @@ class AppServices {
       processor: processor,
       clock: clock,
       parser: FinancialMessageParser(localOffset: this.localOffset),
+      classifier: EventClassifier(countBuiltInRules: countBuiltInRules),
     );
     sync = SyncEngine(
       repository: ingestion,
@@ -87,19 +79,36 @@ class AppServices {
     if (smsGateway != null) {
       final smsSource = SmsInboxSource(gateway: smsGateway, clock: clock);
       sync.register(smsSource);
-      smsImporter = SmsAutoImporter(source: smsSource, sync: sync);
+      smsImporter = SmsAutoImporter(
+        source: smsSource,
+        sync: sync,
+        onImported: (report) {
+          if (report.applied > 0 || report.queuedForReview > 0) {
+            unawaited(recheckReview());
+          }
+        },
+      );
     }
     review = ReviewService(
       store: store,
       repository: ingestion,
       accounts: accounts,
       processor: processor,
-      pipeline: pipeline,
       clock: clock,
       ids: ids,
-      investments: investments,
-      sourceLookup: sync.source,
+      rereader: sync.recheck,
     );
+    // New accounts, cards or rules can settle what waits for a category.
+    // Rules are only written by the user; commits that record events are
+    // left out.
+    store.changes.listen((paths) {
+      if (paths.contains(collections.categoryRules) ||
+          (!paths.contains(collections.financialEventIndex) &&
+              (paths.contains(collections.accounts) ||
+                  paths.contains(collections.creditCards)))) {
+        unawaited(recheckReview());
+      }
+    });
     salary = SalaryService(
       store: store,
       collections: collections,
@@ -108,7 +117,6 @@ class AppServices {
     );
     insights = InsightsService(
       aggregates: aggregates,
-      goals: goals,
       salary: salary,
       investments: investments,
       ingestion: ingestion,
@@ -129,8 +137,6 @@ class AppServices {
   late final AggregateRepository aggregates;
   late final FinancialEventProcessor processor;
   late final AggregateAuditor auditor;
-  late final GoalRepository goalRepository;
-  late final GoalService goals;
   late final InvestmentRepository investmentRepository;
   late final InvestmentService investments;
   late final IngestionRepository ingestion;
@@ -144,6 +150,33 @@ class AppServices {
   late final ReviewService review;
   late final SalaryService salary;
   late final InsightsService insights;
+
+  Future<RecheckResult>? _recheck;
+  bool _recheckAgain = false;
+
+  /// Classifies what waits for a category again, for example after
+  /// accounts, cards or rules changed. Calls made during a run lead to one
+  /// more run.
+  Future<RecheckResult> recheckReview() {
+    final running = _recheck;
+    if (running != null) {
+      _recheckAgain = true;
+      return running;
+    }
+    return _recheck = _runRecheck().whenComplete(() => _recheck = null);
+  }
+
+  Future<RecheckResult> _runRecheck() async {
+    var resolved = 0;
+    var refreshed = 0;
+    do {
+      _recheckAgain = false;
+      final result = await review.recheckPending();
+      resolved += result.resolved;
+      refreshed = result.refreshed;
+    } while (_recheckAgain);
+    return RecheckResult(resolved: resolved, refreshed: refreshed);
+  }
 
   /// The user's local date and time.
   DateTime get localNow => clock.nowUtc().add(localOffset);

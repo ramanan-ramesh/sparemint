@@ -12,6 +12,8 @@ enum AccountKind {
   final String label;
 }
 
+/// A bank account, or cash on hand, that expenses are paid from. It names
+/// where money was spent; what the account holds is not tracked.
 class BankAccount {
   const BankAccount({
     required this.id,
@@ -24,9 +26,6 @@ class BankAccount {
     this.maskedNumber = '',
     this.numberEntryMode = AccountNumberEntryMode.lastFour,
     this.kind = AccountKind.savings,
-    this.balanceMinor = 0,
-    this.balanceStatus = BalanceStatus.known,
-    this.balanceUpdatedAt,
     this.updatedAt,
     this.isActive = true,
   });
@@ -45,20 +44,10 @@ class BankAccount {
     ),
     kind: enumFromJson(AccountKind.values, json['kind'], AccountKind.savings),
     currency: json['currency'] as String,
-    balanceMinor: json['balanceMinor'] as int? ?? 0,
-    balanceStatus: enumFromJson(
-      BalanceStatus.values,
-      json['balanceStatus'],
-      BalanceStatus.known,
-    ),
-    balanceUpdatedAt: dateFromJson(json['balanceUpdatedAt']),
     createdAt: dateFromJson(json['createdAt'])!,
     updatedAt: dateFromJson(json['updatedAt']),
     isActive: json['isActive'] as bool? ?? true,
   );
-
-  /// Cash withdrawals move money into this built-in wallet.
-  static const String cashWalletId = 'cash-wallet';
 
   /// The name given to an account that the user has not named.
   static String defaultName(String institution, AccountKind kind) =>
@@ -83,24 +72,13 @@ class BankAccount {
   final AccountNumberEntryMode numberEntryMode;
   final AccountKind kind;
   final String currency;
-
-  /// Moves with every applied event, also while [balanceStatus] is unknown.
-  final int balanceMinor;
-  final BalanceStatus balanceStatus;
-  final DateTime? balanceUpdatedAt;
   final DateTime createdAt;
   final DateTime? updatedAt;
 
-  /// Inactive accounts are kept for history but no longer matched to alerts
-  /// or counted in totals.
+  /// Inactive accounts are kept for history but no longer matched to alerts.
   final bool isActive;
 
   String get label => last4.isEmpty ? name : '$name ••$last4';
-
-  bool get hasKnownBalance => balanceStatus != BalanceStatus.unknown;
-
-  /// Whether the balance belongs in totals.
-  bool get countsInTotals => isActive && hasKnownBalance;
 
   InstrumentIdentifier? get identifier => last4.isEmpty
       ? null
@@ -118,9 +96,6 @@ class BankAccount {
     String? institutionCode,
     InstrumentIdentifier? identifier,
     AccountKind? kind,
-    int? balanceMinor,
-    BalanceStatus? balanceStatus,
-    DateTime? balanceUpdatedAt,
     DateTime? updatedAt,
     bool? isActive,
   }) => BankAccount(
@@ -133,9 +108,6 @@ class BankAccount {
     numberEntryMode: identifier?.entryMode ?? numberEntryMode,
     kind: kind ?? this.kind,
     currency: currency,
-    balanceMinor: balanceMinor ?? this.balanceMinor,
-    balanceStatus: balanceStatus ?? this.balanceStatus,
-    balanceUpdatedAt: balanceUpdatedAt ?? this.balanceUpdatedAt,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     isActive: isActive ?? this.isActive,
@@ -151,9 +123,6 @@ class BankAccount {
     'numberEntryMode': numberEntryMode.name,
     'kind': kind.name,
     'currency': currency,
-    'balanceMinor': balanceMinor,
-    'balanceStatus': balanceStatus.name,
-    'balanceUpdatedAt': dateToJson(balanceUpdatedAt),
     'createdAt': dateToJson(createdAt),
     'updatedAt': dateToJson(updatedAt),
     'isActive': isActive,

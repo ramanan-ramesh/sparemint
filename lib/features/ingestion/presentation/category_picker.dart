@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart';
@@ -6,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../../core/money.dart';
 import '../../../shared/widgets/visuals.dart';
 import '../domain/categories.dart';
+import 'tags_field.dart';
 
 /// Creates a category from a name typed into the search field.
 typedef CategoryCreator = Future<SpendingCategory> Function(String name);
@@ -102,6 +105,10 @@ class _CategorySearchFieldState extends State<CategorySearchField> {
   final FocusNode _focus = FocusNode();
   bool _creating = false;
 
+  /// The category picked from the list, until the parent hands it back as
+  /// the value. Losing focus in between must not restore the previous one.
+  String? _chosen;
+
   static String _labelOf(String? id) => id == null ? '' : Categories.label(id);
 
   @override
@@ -113,9 +120,16 @@ class _CategorySearchFieldState extends State<CategorySearchField> {
   @override
   void didUpdateWidget(CategorySearchField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value && !_focus.hasFocus) {
-      _controller.text = _labelOf(widget.value);
-    }
+    if (oldWidget.value == widget.value) return;
+    _chosen = null;
+    if (_focus.hasFocus || _controller.text == _labelOf(widget.value)) return;
+    // The field may sit in a form, which must not be told about a change
+    // while it is being built.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_focus.hasFocus) {
+        _controller.text = _labelOf(widget.value);
+      }
+    });
   }
 
   @override
@@ -129,6 +143,7 @@ class _CategorySearchFieldState extends State<CategorySearchField> {
 
   void _focusChanged() {
     if (_focus.hasFocus) {
+      _chosen = null;
       _controller.selection = TextSelection(
         baseOffset: 0,
         extentOffset: _controller.text.length,
@@ -139,7 +154,7 @@ class _CategorySearchFieldState extends State<CategorySearchField> {
       if (_controller.text.trim().isEmpty && !widget.required) {
         if (widget.value != null) widget.onChanged(null);
       } else {
-        _controller.text = _labelOf(widget.value);
+        _controller.text = _labelOf(_chosen ?? widget.value);
       }
     }
     setState(() {});
@@ -176,6 +191,7 @@ class _CategorySearchFieldState extends State<CategorySearchField> {
     switch (entry) {
       case _CategoryEntry(:final category):
         _controller.text = category.label;
+        _chosen = category.id;
         widget.onChanged(category.id);
         _focus.unfocus();
       case _CreateEntry(:final name):
@@ -185,11 +201,12 @@ class _CategorySearchFieldState extends State<CategorySearchField> {
           final created = await widget.onCreate!(name);
           if (!mounted) return;
           _controller.text = created.label;
+          _chosen = created.id;
           widget.onChanged(created.id);
           messenger?.showSnackBar(
             SnackBar(content: Text('Added category "${created.label}"')),
           );
-        } catch (error) {
+        } on Object catch (error) {
           messenger?.showSnackBar(SnackBar(content: Text('$error')));
         } finally {
           if (mounted) {
@@ -385,7 +402,7 @@ class _OptionTile extends StatelessWidget {
     if (highlighted) {
       SchedulerBinding.instance.addPostFrameCallback((_) {
         if (context.mounted) {
-          Scrollable.ensureVisible(context, alignment: 0.5);
+          unawaited(Scrollable.ensureVisible(context, alignment: 0.5));
         }
       });
     }
@@ -749,6 +766,9 @@ Future<Map<String, int>?> showCategorySplitSheet(
   Map<String, int> initial = const {},
   CategoryCreator? onCreate,
   String? title,
+  List<String>? tags,
+  ValueChanged<List<String>>? onTagsChanged,
+  List<String> tagSuggestions = const [],
 }) => showModalBottomSheet<Map<String, int>>(
   context: context,
   isScrollControlled: true,
@@ -761,6 +781,9 @@ Future<Map<String, int>?> showCategorySplitSheet(
     initial: initial,
     onCreate: onCreate,
     title: title,
+    tags: tags,
+    onTagsChanged: onTagsChanged,
+    tagSuggestions: tagSuggestions,
   ),
 );
 
@@ -780,6 +803,9 @@ class _SplitSheet extends StatefulWidget {
     required this.initial,
     this.onCreate,
     this.title,
+    this.tags,
+    this.onTagsChanged,
+    this.tagSuggestions = const [],
   });
 
   final int totalMinor;
@@ -788,6 +814,11 @@ class _SplitSheet extends StatefulWidget {
   final CategoryCreator? onCreate;
   final String? title;
 
+  /// When [onTagsChanged] is given the sheet also tags the whole expense.
+  final List<String>? tags;
+  final ValueChanged<List<String>>? onTagsChanged;
+  final List<String> tagSuggestions;
+
   @override
   State<_SplitSheet> createState() => _SplitSheetState();
 }
@@ -795,6 +826,7 @@ class _SplitSheet extends StatefulWidget {
 class _SplitSheetState extends State<_SplitSheet> {
   final _formKey = GlobalKey<FormState>();
   late final List<_SplitRow> _rows;
+  late List<String> _tags = widget.tags ?? const [];
   bool _submitted = false;
 
   String get _currency => widget.currency;
@@ -904,10 +936,12 @@ class _SplitSheetState extends State<_SplitSheet> {
     setState(() => _submitted = true);
     final valid = _formKey.currentState!.validate();
     if (!valid || _problem != null) {
-      SemanticsService.sendAnnouncement(
-        View.of(context),
-        _problem ?? 'Check the highlighted parts.',
-        Directionality.of(context),
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          _problem ?? 'Check the highlighted parts.',
+          Directionality.of(context),
+        ),
       );
       return;
     }
@@ -998,6 +1032,28 @@ class _SplitSheetState extends State<_SplitSheet> {
                       ),
                     ],
                   ),
+                  if (widget.onTagsChanged != null) ...[
+                    const Divider(height: 28),
+                    Row(
+                      children: [
+                        Icon(Icons.sell_outlined, color: scheme.primary),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Tag the whole transaction',
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TagsField(
+                      value: _tags,
+                      suggestions: widget.tagSuggestions,
+                      onChanged: (tags) {
+                        setState(() => _tags = tags);
+                        widget.onTagsChanged!(tags);
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 12),
                 ],
               ),

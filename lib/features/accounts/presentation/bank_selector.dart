@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -109,17 +111,19 @@ class _BankSelectorState extends State<BankSelector> {
     // Wait for the keyboard so the results are not left underneath it.
     Future<void>.delayed(const Duration(milliseconds: 300), () {
       if (mounted && Scrollable.maybeOf(context) != null) {
-        Scrollable.ensureVisible(
-          context,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
+        unawaited(
+          Scrollable.ensureVisible(
+            context,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          ),
         );
       }
     });
   }
 
   void _pick(String name, String code) {
-    HapticFeedback.selectionClick();
+    unawaited(HapticFeedback.selectionClick());
     _controller.clear();
     _focus.unfocus();
     setState(() => _expanded = false);

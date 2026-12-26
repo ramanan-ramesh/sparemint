@@ -175,8 +175,8 @@ class ProfileScreen extends StatelessWidget {
               const SectionHeader('Your categorisation rules'),
               if (data.rules.isEmpty)
                 Text(
-                  'When you categorise an item in Review and keep "Remember" '
-                  'on, the rule appears here.',
+                  'When you categorise an item in Review with "Remember" '
+                  'on, or always skip a payee, the rule appears here.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -191,8 +191,9 @@ class ProfileScreen extends StatelessWidget {
                           dense: true,
                           title: Text(rule.description),
                           subtitle: Text(
-                            rule.eventType?.label ??
-                                Categories.label(rule.categoryId),
+                            rule.skip
+                                ? 'Always skipped'
+                                : Categories.label(rule.categoryId),
                           ),
                           trailing: IconButton(
                             tooltip: 'Delete rule',
@@ -211,9 +212,14 @@ class ProfileScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     _Principle(
+                      Icons.sell_rounded,
+                      'Only spending that has a category is counted. Nothing '
+                      'tracks what your accounts hold or what your cards owe.',
+                    ),
+                    _Principle(
                       Icons.rule_rounded,
-                      'Every category, classification and insight comes from '
-                      'explicit rules and arithmetic. No AI is involved.',
+                      'Every category and insight comes from explicit rules '
+                      'and arithmetic. No AI is involved.',
                     ),
                     _Principle(
                       Icons.visibility_off_rounded,

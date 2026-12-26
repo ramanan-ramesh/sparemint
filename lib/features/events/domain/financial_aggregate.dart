@@ -1,7 +1,7 @@
 import '../../../core/json.dart';
 
 /// Metric keys of [FinancialAggregate]. Dimension keys end with the id of the
-/// category, merchant, account, card, goal or type they break the total by.
+/// category, merchant or holding they break the total by.
 class Metrics {
   const Metrics._();
 
@@ -10,23 +10,6 @@ class Metrics {
   static const String expenseTotal = 'expense.total';
   static const String expenseCategoryPrefix = 'expense.category.';
   static const String expenseMerchantPrefix = 'expense.merchant.';
-  static const String expenseAccountPrefix = 'expense.account.';
-  static const String expenseCardPrefix = 'expense.card.';
-  static const String expenseTypePrefix = 'expense.type.';
-
-  static const String incomeTotal = 'income.total';
-  static const String incomeTypePrefix = 'income.type.';
-  static const String incomeAccountPrefix = 'income.account.';
-
-  static const String refundTotal = 'refund.total';
-
-  static const String cardPurchaseTotal = 'card.purchase.total';
-  static const String cardPurchasePrefix = 'card.purchase.card.';
-  static const String cardPaymentTotal = 'card.payment.total';
-  static const String cardPaymentPrefix = 'card.payment.card.';
-
-  static const String transferInternal = 'transfer.internal';
-  static const String cashWithdrawal = 'cash.withdrawal';
 
   static const String investmentContributionTotal =
       'investment.contribution.total';
@@ -42,16 +25,22 @@ class Metrics {
       'investment.dividend.reinvested';
   static const String investmentReturnRealized = 'investment.return.realized';
 
-  static const String goalContributionTotal = 'goal.contribution.total';
-  static const String goalContributionPrefix = 'goal.contribution.goal.';
-  static const String goalWithdrawalTotal = 'goal.withdrawal.total';
-  static const String goalExpenseTotal = 'goal.expense.total';
-  static const String goalExpensePrefix = 'goal.expense.goal.';
-  static const String savingsContributionTotal = 'savings.contribution.total';
-  static const String savingsWithdrawalTotal = 'savings.withdrawal.total';
-
-  static const String cashflowIn = 'cashflow.in';
-  static const String cashflowOut = 'cashflow.out';
+  /// Prefixes of metrics that earlier versions kept for income, cash flow,
+  /// card liabilities, transfers, goals, savings and breakdowns that nothing
+  /// reads. They may still be stored and are no longer read or written.
+  static const List<String> retiredPrefixes = [
+    'income.',
+    'cashflow.',
+    'card.',
+    'transfer.',
+    'cash.',
+    'expense.type.',
+    'expense.account.',
+    'expense.card.',
+    'refund.',
+    'goal.',
+    'savings.',
+  ];
 }
 
 enum AggregateGranularity { day, month, year }
@@ -122,18 +111,8 @@ class FinancialAggregate {
   };
 
   int get expense => metric(Metrics.expenseTotal);
-  int get income => metric(Metrics.incomeTotal);
-  int get netSavings => income - expense;
 
-  /// Share of income that was not spent, or null without income.
-  double? get savingsRate => income <= 0 ? null : netSavings / income;
-
-  int get savingsContributions =>
-      metric(Metrics.goalContributionTotal) +
-      metric(Metrics.savingsContributionTotal);
-
-  /// Realised gains plus dividends. Kept apart from [income] so that a cash
-  /// dividend is never added twice.
+  /// Realised gains plus dividends.
   int get investmentReturns =>
       metric(Metrics.investmentReturnRealized) +
       metric(Metrics.investmentDividendCash) +

@@ -6,12 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../app/app_services.dart';
-import '../../../core/money.dart';
-import '../../../shared/widgets/visuals.dart';
 import '../domain/bank_account.dart';
-import '../domain/billing_cycle.dart';
 import '../domain/credit_card.dart';
-import '../domain/instrument_identifier.dart';
 import 'bank_selector.dart';
 import 'accounts_cubit.dart';
 import 'instrument_preview.dart';
@@ -71,20 +67,22 @@ class _SetupViewState extends State<_SetupView>
   InstrumentSetupCubit get _cubit => context.read<InstrumentSetupCubit>();
 
   void _onSaved() {
-    HapticFeedback.mediumImpact();
+    unawaited(HapticFeedback.mediumImpact());
     if (MediaQuery.disableAnimationsOf(context)) {
       _settle.duration = Duration.zero;
     }
-    _settle.forward().whenComplete(() {
-      if (mounted) Navigator.of(context).pop();
-    });
+    unawaited(
+      _settle.forward().whenComplete(() {
+        if (mounted) Navigator.of(context).pop();
+      }),
+    );
   }
 
   void _primary(InstrumentDraft draft) {
     FocusManager.instance.primaryFocus?.unfocus();
     if (draft.step == SetupStep.number && !_number.commit()) return;
     if (draft.step == SetupStep.review) {
-      _cubit.save();
+      unawaited(_cubit.save());
     } else if (draft.isEditing) {
       _cubit.done();
     } else {
@@ -117,8 +115,6 @@ class _SetupViewState extends State<_SetupView>
       _nameFocused ? InstrumentField.name : InstrumentField.institution,
     SetupStep.number => InstrumentField.number,
     SetupStep.accountType => InstrumentField.type,
-    SetupStep.amount => InstrumentField.amount,
-    SetupStep.billing => InstrumentField.billing,
     SetupStep.review => null,
   };
 
@@ -172,8 +168,6 @@ class _SetupViewState extends State<_SetupView>
       child: FinancialInstrumentPreview(
         data: InstrumentPreviewData.ofDraft(draft),
         focus: _focusOf(draft),
-        flippable: true,
-        showBack: draft.step == SetupStep.billing,
         animateEntrance: true,
       ),
     );
@@ -195,11 +189,6 @@ class _SetupViewState extends State<_SetupView>
       onAccepted: _advanceIfValid,
     ),
     SetupStep.accountType => _AccountTypeStep(
-      draft: draft,
-      onComplete: _advanceIfValid,
-    ),
-    SetupStep.amount => _AmountStep(draft: draft, onComplete: _advanceIfValid),
-    SetupStep.billing => _BillingStep(
       draft: draft,
       onComplete: _advanceIfValid,
     ),
@@ -225,18 +214,6 @@ class _SetupViewState extends State<_SetupView>
           'The last 4 digits are enough. Never enter a CVV or PIN.',
         ),
         SetupStep.accountType => ('What kind of account is it?', null),
-        SetupStep.amount when draft.isBank => (
-          'What is the balance right now?',
-          null,
-        ),
-        SetupStep.amount => (
-          'How much do you currently owe on this card?',
-          'This is what you owe, not the credit limit.',
-        ),
-        SetupStep.billing => (
-          'When does the card bill?',
-          'Pick the statement day, then the day payment is due.',
-        ),
         SetupStep.review => (
           draft.isEditing ? 'Change what you need' : 'Does this look right?',
           draft.isEditing ? 'Tap the pencil next to a detail.' : null,
@@ -553,7 +530,7 @@ class _InstitutionStepState extends State<_InstitutionStep> {
               label: const Text('Cash on hand'),
               selected: draft.isCash,
               onSelected: (_) {
-                HapticFeedback.selectionClick();
+                unawaited(HapticFeedback.selectionClick());
                 cubit.chooseCash();
                 widget.onComplete();
               },
@@ -619,7 +596,7 @@ class _AccountTypeStep extends StatelessWidget {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(18),
                       onTap: () {
-                        HapticFeedback.selectionClick();
+                        unawaited(HapticFeedback.selectionClick());
                         context.read<InstrumentSetupCubit>().selectAccountType(
                           kind,
                         );
@@ -686,538 +663,15 @@ class _AccountTypeStep extends StatelessWidget {
   }
 }
 
-/// Groups digits as they are typed and keeps the caret where it was.
-class _AmountFormatter extends TextInputFormatter {
-  const _AmountFormatter(this.currency);
-
-  final String currency;
-
-  static int _significant(String text) => text.replaceAll(',', '').length;
-
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    var text = newValue.text.replaceAll(RegExp(r'[^0-9.]'), '');
-    final caret = newValue.selection.end.clamp(0, newValue.text.length);
-    final afterCaret = _significant(
-      newValue.text.substring(caret).replaceAll(RegExp(r'[^0-9.,]'), ''),
-    );
-    final dot = text.indexOf('.');
-    if (dot >= 0) {
-      final digits = Money.minorDigits(currency);
-      final fraction = text.substring(dot + 1).replaceAll('.', '');
-      text = digits == 0
-          ? text.substring(0, dot)
-          : '${text.substring(0, dot)}.'
-                '${fraction.length > digits ? fraction.substring(0, digits) : fraction}';
-    }
-    final grouped = Money.groupInput(text, currency);
-    var offset = grouped.length;
-    for (var left = afterCaret; left > 0 && offset > 0; offset--) {
-      if (grouped[offset - 1] != ',') left--;
-    }
-    return TextEditingValue(
-      text: grouped,
-      selection: TextSelection.collapsed(offset: offset),
-    );
-  }
-}
-
-/// An amount field that reports whole minor units, or null when empty or
-/// not an amount.
-class _MoneyField extends StatelessWidget {
-  const _MoneyField({
-    required this.controller,
-    required this.currency,
-    required this.label,
-    required this.onChanged,
-    required this.onSubmitted,
-    this.large = false,
-    this.autofocus = false,
-  });
-
-  final TextEditingController controller;
-  final String currency;
-  final String label;
-  final ValueChanged<int?> onChanged;
-  final VoidCallback onSubmitted;
-  final bool large;
-  final bool autofocus;
-
-  @override
-  Widget build(BuildContext context) => TextField(
-    controller: controller,
-    autofocus: autofocus,
-    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-    inputFormatters: [_AmountFormatter(currency)],
-    style: large
-        ? Theme.of(
-            context,
-          ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w600)
-        : null,
-    decoration: InputDecoration(
-      labelText: label,
-      prefixText: Money.symbol(currency),
-    ),
-    onChanged: (text) =>
-        onChanged(Money.tryParseMinorExact(text, currency: currency)),
-    textInputAction: TextInputAction.done,
-    onSubmitted: (_) => onSubmitted(),
-  );
-}
-
-class _AmountStep extends StatefulWidget {
-  const _AmountStep({required this.draft, required this.onComplete});
-
-  final InstrumentDraft draft;
-  final VoidCallback onComplete;
-
-  @override
-  State<_AmountStep> createState() => _AmountStepState();
-}
-
-class _AmountStepState extends State<_AmountStep> {
-  Timer? _amountPause;
-  late final _amount = TextEditingController(text: _text(_draft.amountMinor));
-  late final _limit = TextEditingController(
-    text: _text(_draft.creditLimitMinor),
-  );
-  late bool _showLimit = _draft.creditLimitMinor != null;
-
-  InstrumentDraft get _draft => widget.draft;
-
-  String _text(int? minor) =>
-      minor == null ? '' : Money.inputText(minor, _draft.currency);
-
-  @override
-  void dispose() {
-    _amountPause?.cancel();
-    _amount.dispose();
-    _limit.dispose();
-    super.dispose();
-  }
-
-  void _amountChanged(int? amountMinor) {
-    final cubit = context.read<InstrumentSetupCubit>();
-    cubit.setAmount(amountMinor);
-    _amountPause?.cancel();
-    if (amountMinor == null) return;
-    _amountPause = Timer(const Duration(milliseconds: 700), () {
-      if (mounted && cubit.state.step == SetupStep.amount) {
-        widget.onComplete();
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cubit = context.read<InstrumentSetupCubit>();
-    final draft = _draft;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!draft.isEditing) ...[
-          DropdownButtonFormField<String>(
-            initialValue: draft.currency,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Currency'),
-            items: [
-              for (final option in supportedCurrencies.entries)
-                DropdownMenuItem(value: option.key, child: Text(option.value)),
-            ],
-            onChanged: (currency) {
-              if (currency != null) cubit.setCurrency(currency);
-            },
-          ),
-          const SizedBox(height: 12),
-        ],
-        _MoneyField(
-          controller: _amount,
-          currency: draft.currency,
-          label: draft.isBank ? 'Current balance' : 'Amount currently owed',
-          large: true,
-          autofocus: draft.amountMinor == null,
-          onChanged: _amountChanged,
-          onSubmitted: widget.onComplete,
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final (status, label) in const [
-              (BalanceStatus.known, 'Exact'),
-              (BalanceStatus.estimated, 'Roughly'),
-              (BalanceStatus.unknown, 'Not sure yet'),
-            ])
-              ChoiceChip(
-                label: Text(label),
-                selected: draft.balanceStatus == status,
-                onSelected: (_) {
-                  HapticFeedback.selectionClick();
-                  _amountPause?.cancel();
-                  if (status == BalanceStatus.unknown) _amount.clear();
-                  cubit.setBalanceStatus(status);
-                  if (status == BalanceStatus.unknown ||
-                      cubit.state.amountMinor != null) {
-                    widget.onComplete();
-                  }
-                },
-              ),
-          ],
-        ),
-        if (draft.balanceStatus == BalanceStatus.unknown)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'You can add it later. Until then it is left out of your totals.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        if (!draft.isBank) ...[
-          const SizedBox(height: 8),
-          if (_showLimit)
-            _MoneyField(
-              controller: _limit,
-              currency: draft.currency,
-              label: 'Credit limit (optional)',
-              onChanged: cubit.setCreditLimit,
-              onSubmitted: widget.onComplete,
-            )
-          else
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => setState(() => _showLimit = true),
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Add credit limit'),
-              ),
-            ),
-        ],
-      ],
-    );
-  }
-}
-
-class _BillingStep extends StatefulWidget {
-  const _BillingStep({required this.draft, required this.onComplete});
-
-  final InstrumentDraft draft;
-  final VoidCallback onComplete;
-
-  @override
-  State<_BillingStep> createState() => _BillingStepState();
-}
-
-class _BillingStepState extends State<_BillingStep> {
-  late bool _pickingDue =
-      widget.draft.billing.statementDay != null &&
-      widget.draft.billing.paymentDueDay == null;
-
-  BillingCycleDetails get _billing => widget.draft.billing;
-
-  void _set({int? statementDay, int? paymentDueDay, DateTime? nextDue}) =>
-      context.read<InstrumentSetupCubit>().setBilling(
-        BillingCycleDetails(
-          statementDay: statementDay ?? _billing.statementDay,
-          paymentDueDay: paymentDueDay ?? _billing.paymentDueDay,
-          nextPaymentDueDate: nextDue ?? _billing.nextPaymentDueDate,
-          cycleStartDate: _billing.cycleStartDate,
-          cycleEndDate: _billing.cycleEndDate,
-        ),
-      );
-
-  void _pickDay(int day) {
-    HapticFeedback.selectionClick();
-    if (_pickingDue) {
-      _set(paymentDueDay: day);
-      widget.onComplete();
-    } else {
-      _set(statementDay: day);
-      setState(() => _pickingDue = true);
-    }
-  }
-
-  Future<void> _pickNextDue() async {
-    final today = context.read<AppServices>().localNow;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _billing.nextPaymentDueDate ?? today,
-      firstDate: today,
-      lastDate: DateTime(today.year + 1, today.month, today.day),
-      helpText: 'Next payment due',
-    );
-    if (picked == null || !mounted) return;
-    _set(nextDue: DateTime.utc(picked.year, picked.month, picked.day));
-  }
-
-  static String _ordinal(int day) {
-    final suffix = day >= 11 && day <= 13
-        ? 'th'
-        : switch (day % 10) {
-            1 => 'st',
-            2 => 'nd',
-            3 => 'rd',
-            _ => 'th',
-          };
-    return '$day$suffix';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final billing = _billing;
-    final selected = _pickingDue ? billing.paymentDueDay : billing.statementDay;
-    final nextDue = billing.nextPaymentDueDate;
-    final gap = billing.daysToPay;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SegmentedButton<bool>(
-          showSelectedIcon: false,
-          segments: [
-            ButtonSegment(
-              value: false,
-              icon: const Icon(Icons.receipt_long_outlined),
-              label: Text(
-                billing.statementDay == null
-                    ? 'Statement day'
-                    : 'Statement · ${_ordinal(billing.statementDay!)}',
-              ),
-            ),
-            ButtonSegment(
-              value: true,
-              icon: const Icon(Icons.event_available_outlined),
-              label: Text(
-                billing.paymentDueDay == null
-                    ? 'Due day'
-                    : 'Due · ${_ordinal(billing.paymentDueDay!)}',
-              ),
-            ),
-          ],
-          selected: {_pickingDue},
-          onSelectionChanged: (selection) =>
-              setState(() => _pickingDue = selection.single),
-        ),
-        const SizedBox(height: 12),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 380),
-            child: GridView.count(
-              crossAxisCount: 7,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 4,
-              crossAxisSpacing: 4,
-              children: [
-                for (var day = 1; day <= 31; day++)
-                  Semantics(
-                    button: true,
-                    selected: day == selected,
-                    label:
-                        '${_pickingDue ? 'Payment due' : 'Statement'} '
-                        'day $day',
-                    excludeSemantics: true,
-                    child: Material(
-                      color: day == selected
-                          ? scheme.primary
-                          : scheme.surfaceContainerLow,
-                      shape: const CircleBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => _pickDay(day),
-                        child: Center(
-                          child: FittedBox(
-                            child: Text(
-                              '$day',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: day == selected
-                                    ? scheme.onPrimary
-                                    : scheme.onSurface,
-                                fontWeight: day == selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w400,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        _Timeline(
-          start: billing.statementDay == null
-              ? 'Statement'
-              : 'Statement\n${_ordinal(billing.statementDay!)}',
-          end: billing.paymentDueDay == null
-              ? 'Payment due'
-              : 'Payment due\n${_ordinal(billing.paymentDueDay!)}',
-          middle: gap == null ? '' : 'about $gap days to pay',
-          startSet: billing.statementDay != null,
-          endSet: billing.paymentDueDay != null,
-        ),
-        if ((billing.statementDay ?? 0) > 28 ||
-            (billing.paymentDueDay ?? 0) > 28)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'In shorter months the last day of the month is used.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (nextDue == null)
-              TextButton.icon(
-                onPressed: _pickNextDue,
-                icon: const Icon(Icons.calendar_today_outlined),
-                label: const Text('Add the next due date'),
-              )
-            else
-              InputChip(
-                avatar: const Icon(Icons.calendar_today_outlined, size: 18),
-                label: Text('Next due ${formatDate(nextDue, Duration.zero)}'),
-                onPressed: _pickNextDue,
-                deleteButtonTooltipMessage: 'Remove the next due date',
-                onDeleted: () =>
-                    context.read<InstrumentSetupCubit>().setBilling(
-                      BillingCycleDetails(
-                        statementDay: billing.statementDay,
-                        paymentDueDay: billing.paymentDueDay,
-                        cycleStartDate: billing.cycleStartDate,
-                        cycleEndDate: billing.cycleEndDate,
-                      ),
-                    ),
-              ),
-            TextButton(
-              onPressed: context.read<InstrumentSetupCubit>().deferBilling,
-              child: const Text("I'll configure this later"),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// Statement and due date as two points on a line.
-class _Timeline extends StatelessWidget {
-  const _Timeline({
-    required this.start,
-    required this.end,
-    required this.middle,
-    required this.startSet,
-    required this.endSet,
-  });
-
-  final String start;
-  final String end;
-  final String middle;
-  final bool startSet;
-  final bool endSet;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    Widget dot(bool set) => AnimatedContainer(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      width: 14,
-      height: 14,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: set ? scheme.primary : Colors.transparent,
-        border: Border.all(color: scheme.primary, width: 2),
-      ),
-    );
-    return Semantics(
-      container: true,
-      label: [
-        start,
-        end,
-        middle,
-      ].where((part) => part.isNotEmpty).join(', ').replaceAll('\n', ' '),
-      child: ExcludeSemantics(
-        child: Column(
-          children: [
-            Row(
-              children: [
-                dot(startSet),
-                Expanded(
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Divider(color: scheme.outlineVariant, thickness: 2),
-                      if (middle.isNotEmpty)
-                        Container(
-                          color: scheme.surface,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Text(middle, style: theme.textTheme.bodySmall),
-                        ),
-                    ],
-                  ),
-                ),
-                dot(endSet),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Text(start, style: theme.textTheme.labelMedium),
-                ),
-                Expanded(
-                  child: Text(
-                    end,
-                    textAlign: TextAlign.end,
-                    style: theme.textTheme.labelMedium,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _ReviewStep extends StatelessWidget {
   const _ReviewStep({required this.draft});
 
   final InstrumentDraft draft;
 
-  static String billingSummary(BillingCycleDetails billing) {
-    if (!billing.isConfigured) return 'Set up later';
-    return 'Statement on day ${billing.statementDay}, '
-        'due on day ${billing.paymentDueDay}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final amount = switch (draft.balanceStatus) {
-      BalanceStatus.unknown => 'Not set yet',
-      BalanceStatus.estimated =>
-        '${Money.format(draft.amountMinor ?? 0, draft.currency)} (estimated)',
-      BalanceStatus.known => Money.format(
-        draft.amountMinor ?? 0,
-        draft.currency,
-      ),
-    };
-    final limit = draft.creditLimitMinor;
+    final cubit = context.read<InstrumentSetupCubit>();
     final rows = <(String, String, SetupStep)>[
       if (draft.isBank)
         (
@@ -1237,13 +691,9 @@ class _ReviewStep extends StatelessWidget {
         ),
       if (draft.isBank)
         ('Type', draft.accountKind?.label ?? 'Missing', SetupStep.accountType),
-      (draft.isBank ? 'Balance' : 'Owed', amount, SetupStep.amount),
-      if (!draft.isBank && limit != null)
-        ('Credit limit', Money.format(limit, draft.currency), SetupStep.amount),
-      if (!draft.isBank)
-        ('Billing cycle', billingSummary(draft.billing), SetupStep.billing),
     ];
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final (label, value, step) in rows)
           Padding(
@@ -1267,12 +717,27 @@ class _ReviewStep extends StatelessWidget {
                 IconButton(
                   tooltip: 'Edit ${label.toLowerCase()}',
                   icon: const Icon(Icons.edit_outlined),
-                  onPressed: () =>
-                      context.read<InstrumentSetupCubit>().goTo(step),
+                  onPressed: () => cubit.goTo(step),
                 ),
               ],
             ),
           ),
+        // The currency is chosen once, when the instrument is added.
+        if (!draft.isEditing) ...[
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            initialValue: draft.currency,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Currency'),
+            items: [
+              for (final option in supportedCurrencies.entries)
+                DropdownMenuItem(value: option.key, child: Text(option.value)),
+            ],
+            onChanged: (currency) {
+              if (currency != null) cubit.setCurrency(currency);
+            },
+          ),
+        ],
       ],
     );
   }

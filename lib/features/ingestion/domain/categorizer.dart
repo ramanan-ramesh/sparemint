@@ -1,4 +1,3 @@
-import '../../events/domain/financial_event_type.dart';
 import 'merchant_rules.dart';
 
 /// Which step of the precedence chain produced a categorisation.
@@ -34,8 +33,7 @@ class CategorizationResult {
     this.categoryId,
     this.merchantId,
     this.merchantName,
-    this.eventType,
-    this.creditCardId,
+    this.skip = false,
   });
 
   final CategorizationLevel level;
@@ -46,9 +44,8 @@ class CategorizationResult {
   final String? merchantId;
   final String? merchantName;
 
-  /// Set when a user rule also decides the event type.
-  final FinancialEventType? eventType;
-  final String? creditCardId;
+  /// A user rule says this payee is never counted.
+  final bool skip;
 }
 
 /// Deterministic categorisation. Precedence:
@@ -79,15 +76,14 @@ class Categorizer {
       CategorizationLevel level,
       String explanation, {
       String? categoryId,
-      CategoryRule? rule,
+      bool skip = false,
     }) => CategorizationResult(
       level: level,
       explanation: explanation,
       categoryId: categoryId,
       merchantId: merchant?.merchant.id,
       merchantName: merchant?.merchant.name,
-      eventType: rule?.eventType,
-      creditCardId: rule?.eventType == null ? null : rule?.creditCardId,
+      skip: skip,
     );
 
     // 1. User rules: exact merchant first, then text patterns.
@@ -102,9 +98,11 @@ class Categorizer {
         if (matches) {
           return result(
             CategorizationLevel.userRule,
-            'Your rule for "${rule.pattern}"',
-            categoryId: rule.categoryId,
-            rule: rule,
+            rule.skip
+                ? 'Your rule skips "${rule.pattern}"'
+                : 'Your rule for "${rule.pattern}"',
+            categoryId: rule.skip ? null : rule.categoryId,
+            skip: rule.skip,
           );
         }
       }

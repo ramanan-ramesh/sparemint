@@ -5,9 +5,6 @@ import 'institutions.dart';
 /// How the user identified an account or card.
 enum AccountNumberEntryMode { lastFour, fullNumber }
 
-/// Whether a balance or an amount owed can be relied upon.
-enum BalanceStatus { known, estimated, unknown }
-
 /// What is kept of an account or card number: the last four digits, how
 /// they were entered and a masked rendering. The complete number is never
 /// part of it.

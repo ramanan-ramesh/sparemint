@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sparemint/features/events/domain/financial_event_type.dart';
 import 'package:sparemint/features/ingestion/domain/categorizer.dart';
 import 'package:sparemint/features/ingestion/domain/financial_message_parser.dart';
 import 'package:sparemint/features/ingestion/domain/merchant_rules.dart';
@@ -121,7 +120,6 @@ void main() {
       expect(event.kind, ParsedKind.bankDebit);
       expect(event.amountMinor, 12000);
       expect(event.merchantRaw, 'RAMESH KUMAR');
-      expect(event.hints, contains(ParsedHint.transferLike));
     });
 
     test('transfer names both accounts', () {
@@ -212,7 +210,7 @@ void main() {
       expect(sip.occurredAtUtc, DateTime.utc(2026, 12, 5, 6, 30));
     });
 
-    test('statement notice yields a statement, not an event', () {
+    test('a statement notice is a notice, never a transaction', () {
       final outcome = const FinancialMessageParser().parse(
         sms(
           'Your Axis Bank Credit Card XX4321 statement is generated. Total '
@@ -220,11 +218,7 @@ void main() {
           'date: 25-12-2026.',
         ),
       );
-      final statement = (outcome as ParsedStatementOutcome).statement;
-      expect(statement.cardLast4, '4321');
-      expect(statement.totalDueMinor, 2500000);
-      expect(statement.minimumDueMinor, 125000);
-      expect(statement.dueDateUtc, DateTime.utc(2026, 12, 25, 18, 29));
+      expect(outcome, isA<ParsedNotice>());
     });
 
     test('a financial message without an amount is a failure, not a guess', () {
@@ -266,14 +260,14 @@ void main() {
       String pattern = '',
       String? categoryId,
       String? accountId,
-      FinancialEventType? eventType,
+      bool skip = false,
     }) => CategoryRule(
       id: '$kind$pattern',
       kind: kind,
       pattern: pattern,
       categoryId: categoryId,
       accountId: accountId,
-      eventType: eventType,
+      skip: skip,
       createdAt: DateTime.utc(2026),
     );
 
@@ -339,22 +333,33 @@ void main() {
       );
     });
 
-    test('a user rule can decide the event type', () {
+    test('a user rule can say that a payee is never counted', () {
       final categorizer = Categorizer(
-        RuleBook(
-          rules: [
-            rule(
-              RuleKind.merchant,
-              pattern: 'CRED',
-              eventType: FinancialEventType.creditCardBillPayment,
-            ),
-          ],
-        ),
+        RuleBook(rules: [rule(RuleKind.merchant, pattern: 'CRED', skip: true)]),
       );
-      expect(
-        categorizer.categorize(merchantRaw: 'cred').eventType,
-        FinancialEventType.creditCardBillPayment,
-      );
+      final result = categorizer.categorize(merchantRaw: 'cred');
+      expect(result.skip, isTrue);
+      expect(result.categoryId, isNull);
+    });
+
+    test('a rule that named a type instead of a category now skips', () {
+      final old = CategoryRule.fromJson({
+        'id': 'rule-m-cred',
+        'kind': 'merchant',
+        'pattern': 'CRED',
+        'eventType': 'creditCardBillPayment',
+        'createdAt': '2026-01-01T00:00:00.000Z',
+      });
+      expect(old.skip, isTrue);
+      expect(CategoryRule.fromJson(old.toJson()).skip, isTrue);
+      final category = CategoryRule.fromJson({
+        'id': 'rule-m-swiggy',
+        'kind': 'merchant',
+        'pattern': 'SWIGGY',
+        'categoryId': 'food',
+        'createdAt': '2026-01-01T00:00:00.000Z',
+      });
+      expect(category.skip, isFalse);
     });
   });
 }

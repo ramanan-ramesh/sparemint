@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -6,16 +8,15 @@ import '../../../core/money.dart';
 import '../../../shared/widgets/components.dart';
 import '../../../shared/widgets/store_cubit.dart';
 import '../../../shared/widgets/visuals.dart';
-import '../../events/domain/financial_event_type.dart';
-import '../application/ingestion_pipeline.dart';
 import '../application/review_service.dart';
 import '../domain/categories.dart';
 import '../domain/review_models.dart';
-import 'category_picker.dart';
 import 'review_cubit.dart';
+import 'review_mode_picker.dart';
 
-/// The review inbox. It shows what needs a decision, not a history: an
-/// item disappears as soon as it is reviewed and its effects are applied.
+/// The inbox: transactions that have no category yet. Giving one a
+/// category counts it; skipping it, or leaving it here, does not. Below it,
+/// a short list of what was counted recently.
 class ReviewScreen extends StatelessWidget {
   const ReviewScreen({super.key});
 
@@ -42,41 +43,56 @@ class ReviewScreen extends StatelessWidget {
                 label: const Text('Import statement'),
               ),
               OutlinedButton.icon(
-                onPressed: () => ReviewActions.addManually(context, data),
-                icon: const Icon(Icons.edit_rounded),
-                label: const Text('Add manually'),
+                onPressed: () => ReviewActions.addExpense(context, data),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Add expense'),
               ),
+              if (inbox.pending.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () => ReviewActions.recheck(context),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Re-check'),
+                ),
             ],
           ),
-          if (inbox.openCount == 0)
+          if (inbox.pending.isNotEmpty)
+            SectionHeader(
+              'To categorise (${inbox.pending.length})',
+              trailing: TextButton(
+                onPressed: () =>
+                    ReviewActions.skipAll(context, inbox.pending.length),
+                child: const Text('Skip all'),
+              ),
+            )
+          else if (inbox.recent.isEmpty)
             const EmptyState(
               icon: Icons.inbox_rounded,
-              title: 'All caught up',
+              title: 'Nothing to categorise',
               message:
-                  'New events, uncategorised spending, unclear transfers and '
-                  'possible card payments will wait here for you.',
+                  'Spending without a category waits here. Give it one to '
+                  'count it, or skip it.',
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(top: 20),
+              child: Text(
+                'Nothing is waiting for a category.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ),
-          if (inbox.pending.isNotEmpty)
-            SectionHeader('To review (${inbox.pending.length})'),
           for (final item in inbox.pending)
             Padding(
               key: ValueKey(item.id),
               padding: const EdgeInsets.only(bottom: 10),
               child: _PendingCard(item: item, data: data),
             ),
-          if (inbox.failures.isNotEmpty)
-            SectionHeader('Could not be read (${inbox.failures.length})'),
-          for (final failure in inbox.failures)
-            Padding(
-              key: ValueKey(failure.id),
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _FailureCard(failure: failure),
-            ),
           if (inbox.recent.isNotEmpty) ...[
-            const SectionHeader('Recently processed'),
+            const SectionHeader('Recently categorised'),
             Text(
-              'A short convenience list. Tap an entry to fix '
-              'its category. Older events live on only in your totals.',
+              'Tap an entry to change its category or take it out. Older '
+              'spending lives on only in your totals.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -87,7 +103,7 @@ class ReviewScreen extends StatelessWidget {
               child: Column(
                 children: [
                   for (final activity in inbox.recent)
-                    _RecentTile(activity: activity),
+                    _RecentTile(activity: activity, recent: inbox.recent),
                 ],
               ),
             ),
@@ -110,6 +126,7 @@ class _PendingCard extends StatefulWidget {
 
 class _PendingCardState extends State<_PendingCard> {
   bool _busy = false;
+  List<String> _tags = const [];
 
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
@@ -124,9 +141,7 @@ class _PendingCardState extends State<_PendingCard> {
     final scheme = theme.colorScheme;
     final item = widget.item;
     final services = context.read<AppServices>();
-    final quick = ReviewActions.quickActions(item, widget.data);
-    final needsCategory =
-        item.suggestedType.usesCategory && item.suggestedCategoryId == null;
+    final suggestion = item.suggestedCategoryId;
 
     return AnimatedOpacity(
       opacity: _busy ? 0.5 : 1,
@@ -150,17 +165,22 @@ class _PendingCardState extends State<_PendingCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        item.merchantName ??
-                            ReviewActions.typeLabel(item.suggestedType),
+                        ReviewActions.titleOf(item),
                         style: theme.textTheme.titleMedium,
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        '${formatDay(item.occurredAt, services.localOffset)} · '
-                        '${item.paymentSource}',
+                        formatDateTime(item.occurredAt, services.localOffset),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
+                      ),
+                      Text(
+                        item.paymentSource,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
@@ -175,91 +195,79 @@ class _PendingCardState extends State<_PendingCard> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                StatusChip(item.reason.label, scheme.tertiary),
-                const SizedBox(width: 8),
-                Text(
-                  '${(item.confidence * 100).round()}% sure · '
-                  'via ${item.sourceReference}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
             if (item.explanation.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(top: 6),
+                padding: const EdgeInsets.only(top: 8),
                 child: Text(
                   '${item.explanation}.',
                   style: theme.textTheme.bodySmall,
                 ),
               ),
             const SizedBox(height: 10),
-            if (needsCategory)
+            // An amount in another currency or an uncertain interpretation
+            // has to be settled in the full form first.
+            if (!item.needsSettledAmount && !item.needsInterpretation)
               AbsorbPointer(
                 absorbing: _busy,
-                child: CategoryChoiceField(
-                  value: CategoryChoice(categoryId: item.suggestedCategoryId),
+                child: ReviewModePicker(
                   totalMinor: item.amountMinor,
                   currency: item.currency,
                   title: item.merchantName,
+                  suggestion: suggestion,
+                  tags: _tags,
+                  onTagsChanged: (tags) => setState(() => _tags = tags),
+                  tagSuggestions: widget.data.knownTags,
                   onCreate: services.categories.add,
-                  onChanged: (choice) {
-                    if (!choice.isSplit && choice.categoryId == null) return;
+                  onDecided: (choice, tags) => unawaited(
                     _run(
                       () => ReviewActions.resolve(
                         context,
                         item,
                         ReviewDecision(
-                          eventType: item.suggestedType,
                           categoryId: choice.categoryId,
                           categorySplits: choice.splits,
-                          rememberRule:
-                              !choice.isSplit && item.merchantKey != null,
+                          rememberRule: false,
+                          tags: tags,
                         ),
                       ),
-                    );
-                  },
+                    ),
+                  ),
                 ),
               ),
             Wrap(
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                for (final action in quick)
+                if (suggestion != null &&
+                    !item.needsSettledAmount &&
+                    !item.needsInterpretation)
                   FilledButton.tonal(
                     onPressed: () => _run(
-                      () =>
-                          ReviewActions.resolve(context, item, action.decision),
+                      () => ReviewActions.resolve(
+                        context,
+                        item,
+                        ReviewDecision(categoryId: suggestion, tags: _tags),
+                      ),
                     ),
-                    child: Text(action.label),
+                    child: Text('Count as ${Categories.label(suggestion)}'),
                   ),
                 TextButton(
                   onPressed: () => _run(
-                    () => ReviewActions.classify(context, item, widget.data),
+                    () => ReviewActions.edit(context, item, widget.data),
                   ),
                   child: Text(
-                    quick.isEmpty && !needsCategory
+                    item.needsSettledAmount
+                        ? 'Enter the amount '
+                              '${item.outflow ? 'debited' : 'credited'}'
+                        : item.needsInterpretation
                         ? 'Classify'
-                        : 'Something else',
+                        : 'Edit',
                   ),
                 ),
                 TextButton(
-                  onPressed: () => _run(() async {
-                    final ignore = await confirm(
-                      context,
-                      title: 'Not a financial event of yours?',
-                      message:
-                          'It is ignored and will not be imported again. '
-                          'Balances and totals stay unchanged.',
-                      action: 'Ignore',
-                    );
-                    if (ignore) await services.review.dismiss(item.id);
-                  }),
-                  child: const Text('Ignore'),
+                  onPressed: () =>
+                      _run(() => ReviewActions.skip(context, item)),
+                  child: const Text('Skip'),
                 ),
               ],
             ),
@@ -270,146 +278,52 @@ class _PendingCardState extends State<_PendingCard> {
   }
 }
 
-class _FailureCard extends StatelessWidget {
-  const _FailureCard({required this.failure});
-
-  final ProcessingFailure failure;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final services = context.read<AppServices>();
-    return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.error_outline, color: theme.colorScheme.error),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      failure.reasonLabel,
-                      style: theme.textTheme.titleSmall,
-                    ),
-                    Text(
-                      '${formatDate(failure.receivedAtUtc, services.localOffset)} · '
-                      '${failure.sourceId} · tried ${failure.attempts}×',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Only a reference to the message was kept, not its text.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: () => runAction(
-                  context,
-                  () => services.review.markUnsupported(failure.id),
-                  success: 'Marked as an unsupported format',
-                ),
-                child: const Text('Unsupported format'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonal(
-                onPressed: () async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  final outcome = await services.review.retryFailure(
-                    failure.id,
-                  );
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text(switch (outcome) {
-                        null =>
-                          'The message is no longer available. Import it '
-                              'again to retry.',
-                        IngestionOutcome.failed => 'Still unreadable.',
-                        _ => 'Processed.',
-                      }),
-                    ),
-                  );
-                },
-                child: const Text('Retry'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _RecentTile extends StatelessWidget {
-  const _RecentTile({required this.activity});
+  const _RecentTile({required this.activity, required this.recent});
 
   final RecentActivity activity;
+  final List<RecentActivity> recent;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final services = context.read<AppServices>();
-    final type = activity.eventType;
+    final refund = activity.eventType.isRefund;
     final visual = Visuals.category(activity.categoryId);
     return ListTile(
       dense: true,
-      leading: Icon(
-        type.usesCategory ? visual.icon : Visuals.event(type),
-        color: type.usesCategory ? visual.color : null,
-      ),
-      title: Text(
-        type.usesCategory ? activity.title : ReviewActions.typeLabel(type),
-        overflow: TextOverflow.ellipsis,
-      ),
+      leading: Icon(visual.icon, color: visual.color),
+      title: Text(activity.title, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         [
-          if (type.usesCategory)
-            activity.splits.isEmpty
-                ? Categories.label(activity.categoryId)
-                : activity.splits.keys.map(Categories.label).join(' + '),
-          formatDay(activity.occurredAt, services.localOffset),
+          activity.splits.isEmpty
+              ? Categories.label(activity.categoryId)
+              : activity.splits.keys.map(Categories.label).join(' + '),
+          formatDateTime(activity.occurredAt, services.localOffset),
+          if (activity.tags.isNotEmpty)
+            activity.tags.map((tag) => '#$tag').join(' '),
+          if (refund) 'refund',
           if (activity.autoApplied) 'by rule',
         ].join(' · '),
       ),
-      trailing: Text(
-        Money.format(activity.amountMinor, activity.currency),
-        style: theme.textTheme.titleSmall,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${refund ? '+' : ''}'
+            '${Money.format(activity.amountMinor, activity.currency)}',
+            style: theme.textTheme.titleSmall,
+          ),
+          if (refund)
+            IconButton(
+              tooltip: 'Link to purchases',
+              icon: const Icon(Icons.link_rounded),
+              onPressed: () =>
+                  ReviewActions.linkRefund(context, activity, recent),
+            ),
+        ],
       ),
-      onTap: type.usesCategory
-          ? () => ReviewActions.recategorize(context, activity)
-          : type == FinancialEventType.cashWithdrawal
-          ? () async {
-              final spent = await confirm(
-                context,
-                title: 'Was this cash spent?',
-                message:
-                    'A withdrawal only moves money from the bank to cash. '
-                    'Counting it as spending adds '
-                    '${Money.format(activity.amountMinor, activity.currency)} '
-                    'to "Cash spending" and takes it out of your cash wallet.',
-                action: 'Count as spending',
-              );
-              if (!spent || !context.mounted) return;
-              await runAction(
-                context,
-                () =>
-                    services.review.countCashWithdrawalAsSpending(activity.id),
-                success: 'Counted as cash spending',
-              );
-            }
-          : null,
+      onTap: () => ReviewActions.recategorize(context, activity),
     );
   }
 }

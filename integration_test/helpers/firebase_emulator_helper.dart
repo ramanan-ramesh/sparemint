@@ -93,7 +93,9 @@ abstract final class FirebaseEmulatorHelper {
   static Future<List<String>> verificationLinks(String email) async {
     final body = await _send('GET', _authAdmin('oobCodes'));
     return [
-      for (final code in (body['oobCodes'] as List? ?? const []).cast<Map>())
+      for (final code
+          in (body['oobCodes'] as List? ?? const [])
+              .cast<Map<dynamic, dynamic>>())
         if (code['requestType'] == 'VERIFY_EMAIL' &&
             (code['email'] as String).toLowerCase() == email.toLowerCase())
           code['oobLink'] as String,
@@ -110,10 +112,11 @@ abstract final class FirebaseEmulatorHelper {
         'localId': [uid],
       },
     );
-    final user = (body['users'] as List).cast<Map>().single;
+    final user = (body['users'] as List).cast<Map<dynamic, dynamic>>().single;
     return {
       for (final info
-          in (user['providerUserInfo'] as List? ?? const []).cast<Map>())
+          in (user['providerUserInfo'] as List? ?? const [])
+              .cast<Map<dynamic, dynamic>>())
         info['providerId'] as String,
     };
   }

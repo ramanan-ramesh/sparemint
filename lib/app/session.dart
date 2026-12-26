@@ -23,6 +23,7 @@ Future<AppServices> openUserSession(
   final services = AppServices(
     store: store,
     userId: user.uid,
+    countBuiltInRules: false,
     smsGateway: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
         ? AndroidSmsGateway()
         : null,

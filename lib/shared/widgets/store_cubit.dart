@@ -28,8 +28,8 @@ class LoadState<T> extends Equatable {
 /// per message.
 abstract class StoreCubit<T> extends Cubit<LoadState<T>> {
   StoreCubit(this.services) : super(LoadState<T>()) {
-    _subscription = services.store.changes.listen((_) => refresh());
-    Future.microtask(refresh);
+    _subscription = services.store.changes.listen((_) => unawaited(refresh()));
+    unawaited(Future<void>.microtask(refresh));
   }
 
   final AppServices services;
@@ -53,7 +53,7 @@ abstract class StoreCubit<T> extends Cubit<LoadState<T>> {
           final data = await load();
           if (isClosed) return;
           emit(LoadState(data: data));
-        } catch (error) {
+        } on Object catch (error) {
           if (isClosed) return;
           emit(LoadState(data: state.data, error: error.toString()));
         }

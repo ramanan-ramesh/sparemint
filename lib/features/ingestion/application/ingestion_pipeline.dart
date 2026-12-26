@@ -2,12 +2,11 @@ import '../../../core/clock.dart';
 import '../../../core/hashing.dart';
 import '../../../core/storage/document_store.dart';
 import '../../accounts/data/accounts_repository.dart';
-import '../../accounts/domain/bank_account.dart';
-import '../../accounts/domain/credit_card.dart';
 import '../../events/application/financial_event_processor.dart';
 import '../../events/domain/financial_event_index_entry.dart';
 import '../../events/domain/financial_event_type.dart';
 import '../data/ingestion_repository.dart';
+import '../domain/classification/instrument_resolver.dart';
 import '../domain/financial_message_parser.dart';
 import '../domain/merchant_rules.dart';
 import '../domain/message_filter.dart';
@@ -15,35 +14,40 @@ import '../domain/message_source.dart';
 import '../domain/parsed_event.dart';
 import '../domain/review_models.dart';
 import 'event_classifier.dart';
-import 'review_rules.dart';
 
 enum IngestionOutcome {
-  /// Every rule was certain; balances and aggregates were updated.
+  /// Spending with a certain category: it was counted.
   applied,
 
-  /// Stored in the index and waiting in the review queue.
+  /// Spending that waits for the user to categorise or skip it.
   queuedForReview,
 
   /// This exact source message was processed before.
   duplicate,
 
-  /// Another source already reported the same financial event.
+  /// Another source already reported the same event.
   mergedAcrossSources,
 
   excludedOtp,
   excludedNonFinancial,
 
-  /// Financial, but not understood. A failure marker was recorded.
+  /// Understood, and not spending: a transfer between own accounts, a card
+  /// bill payment, an investment, money received or a statement notice.
+  /// Nothing was recorded.
+  notSpending,
+
+  /// Financial, but not understood. Nothing was recorded.
   failed,
 
-  /// A card statement was created.
-  statementRecorded,
+  /// A message whose event was still waiting was read again and classified
+  /// anew with the current rules, accounts and cards. It still waits.
+  reclassified,
 }
 
-/// Processes one source message: filter, parse, normalise, deduplicate,
-/// classify, reconcile and persist. Everything a message causes is written
-/// in a single transaction, so processing a message twice, after a crash or
-/// in an overlapping window, has no further effect.
+/// Processes one source message: filter, parse, classify, deduplicate and
+/// persist. Only spending and refunds are kept; everything a message causes
+/// is written in a single transaction, so processing a message twice, after
+/// a crash or in an overlapping window, has no further effect.
 class IngestionPipeline {
   IngestionPipeline({
     required this._store,
@@ -61,9 +65,6 @@ class IngestionPipeline {
 
   /// Window used when one side only knows the day, as statements do.
   static const Duration dateOnlyWindow = Duration(hours: 36);
-
-  /// A dividend recorded by hand and its bank credit may be days apart.
-  static const Duration dividendWindow = Duration(days: 3);
 
   final DocumentStore _store;
   final AccountsRepository _accounts;
@@ -89,11 +90,32 @@ class IngestionPipeline {
       case MessageRelevance.financial:
         break;
     }
-    final outcome = message.preParsed ?? parser.parse(message);
     final reference = sourceReferenceHash(source.sourceId, message.nativeId);
     return _store.runTransaction(
-      (tx) => _record(tx, source, message, reference, outcome),
+      (tx) => _record(tx, source, message, reference),
     );
+  }
+
+  /// Classifies [message] again when its event is still waiting, so that
+  /// accounts, cards, rules and parser improvements added since are taken
+  /// into account. Any other message is left alone: nothing new is
+  /// imported. Returns [IngestionOutcome.duplicate] when nothing changed.
+  Future<IngestionOutcome> recheck(
+    MessageSource source,
+    SourceMessage message,
+  ) async {
+    if (filter.classify(message) != MessageRelevance.financial) {
+      return IngestionOutcome.duplicate;
+    }
+    final reference = sourceReferenceHash(source.sourceId, message.nativeId);
+    return _store.runTransaction((tx) async {
+      final fingerprint = await _processor.eventOfSourceReference(
+        tx,
+        reference,
+      );
+      if (fingerprint == null) return IngestionOutcome.duplicate;
+      return _reclassify(tx, source, message, fingerprint);
+    });
   }
 
   Future<IngestionOutcome> _record(
@@ -101,87 +123,45 @@ class IngestionPipeline {
     MessageSource source,
     SourceMessage message,
     String reference,
-    ParseOutcome outcome,
   ) async {
-    if (await _processor.eventOfSourceReference(tx, reference) != null) {
-      return IngestionOutcome.duplicate;
-    }
-    final failure = await _repository.failure(reference, tx);
-    if (failure?.status == FailureStatus.unsupported) {
-      return IngestionOutcome.duplicate;
-    }
+    final known = await _processor.eventOfSourceReference(tx, reference);
+    if (known != null) return _reclassify(tx, source, message, known);
 
-    ProcessingFailure marker(String reason) =>
-        failure?.copyWith(
-          reason: reason,
-          attempts: failure.attempts + 1,
-          parserVersion: FinancialMessageParser.version,
-        ) ??
-        ProcessingFailure(
-          id: reference,
-          sourceId: source.sourceId,
-          nativeId: message.nativeId,
-          receivedAtUtc: message.receivedAtUtc,
-          reason: reason,
-          parserVersion: FinancialMessageParser.version,
-        );
-
-    switch (outcome) {
-      case ParseFailure(:final reason):
-        _repository.putFailure(tx, marker(reason));
+    // The user's accounts and cards are evidence for the parser, so the
+    // message is read in the transaction that also records it.
+    final context = await _loadContext(tx);
+    switch (_parse(message, context)) {
+      case ParseFailure():
         return IngestionOutcome.failed;
-      case ParsedStatementOutcome(:final statement):
-        final context = await _loadContext(tx);
-        final card = context.cardByLast4(statement.cardLast4);
-        if (card == null) {
-          _repository.putFailure(tx, marker('statement_card_not_found'));
-          return IngestionOutcome.failed;
-        }
-        if (failure != null) _repository.deleteFailure(tx, reference);
-        return _recordStatement(tx, card, statement, context.statements);
+      case ParsedNotice():
+        return IngestionOutcome.notSpending;
       case ParsedEventOutcome(:final event):
-        if (failure != null) _repository.deleteFailure(tx, reference);
-        return _recordEvent(tx, source, reference, event);
+        return _recordEvent(tx, source, reference, event, context);
     }
   }
 
-  Future<IngestionOutcome> _recordStatement(
-    StoreTransaction tx,
-    CreditCard card,
-    ParsedStatement statement,
-    List<CreditCardStatement> existing,
-  ) async {
-    final id =
-        'stmt-${hashParts([card.id, statement.dueDateUtc.toIso8601String(), statement.totalDueMinor]).substring(0, 24)}';
-    if (existing.any((item) => item.id == id)) {
-      return IngestionOutcome.duplicate;
-    }
-    _accounts.putStatement(
-      tx,
-      CreditCardStatement(
-        id: id,
-        creditCardId: card.id,
-        statementDate: statement.statementDateUtc,
-        dueDate: statement.dueDateUtc,
-        totalDueMinor: statement.totalDueMinor,
-        minimumDueMinor: statement.minimumDueMinor,
-        currency: statement.currency,
-      ),
-    );
-    return IngestionOutcome.statementRecorded;
-  }
+  ParseOutcome _parse(SourceMessage message, ClassificationContext context) =>
+      message.preParsed ??
+      parser.parse(
+        message,
+        instruments: RegisteredInstruments(
+          accounts: context.accounts,
+          cards: context.cards,
+        ),
+      );
 
   Future<IngestionOutcome> _recordEvent(
     StoreTransaction tx,
     MessageSource source,
     String reference,
     ParsedEvent event,
+    ClassificationContext context,
   ) async {
-    final context = await _loadContext(tx);
-    final account = context.accountByLast4(event.accountLast4);
-    final direction = event.isOutflow
-        ? EventDirection.outflow
-        : EventDirection.inflow;
+    final classified = classifier.classify(event, context);
+    if (classified.disposition == Disposition.skip) {
+      return IngestionOutcome.notSpending;
+    }
+    final direction = _directionOf(event);
     final referenceHash = event.reference == null
         ? null
         : hashParts(['ref', event.reference!.toUpperCase()]);
@@ -191,32 +171,16 @@ class IngestionPipeline {
       event.amountMinor,
     );
 
-    final classified = classifier.classify(
-      event,
-      context,
-      oppositeLegs: account == null
-          ? const []
-          : _oppositeLegs(sameAmount, event, account, direction, context),
-    );
-
-    // Deduplicate: the same event reported again by another source, or the
-    // second leg of a transfer that is already known.
+    // The same event reported again by another source is counted once.
     final twin =
         _twinByReference(sameAmount, referenceHash, direction) ??
-        _twinAcrossSources(sameAmount, source, event, classified, direction) ??
-        _mirrorTransferLeg(sameAmount, event, account, direction);
+        _twinAcrossSources(sameAmount, source, event, classified, direction);
     if (twin != null) {
       await _processor.put(
         tx,
         twin.copyWith(
           sourceReferenceHashes: [...twin.sourceReferenceHashes, reference],
           sourceIds: {...twin.sourceIds, source.sourceId}.toList(),
-          reconciliationGroupId:
-              twin.eventType == FinancialEventType.internalTransfer &&
-                  twin.reconciliationGroupId == null &&
-                  twin.counterAccountId == account?.id
-              ? 'mirror-${twin.eventFingerprint}'
-              : twin.reconciliationGroupId,
         ),
       );
       return IngestionOutcome.mergedAcrossSources;
@@ -233,29 +197,104 @@ class IngestionPipeline {
     if (await _processor.find(tx, fingerprint) != null) {
       return IngestionOutcome.duplicate;
     }
+    return _settle(
+      tx,
+      FinancialEventIndexEntry(
+        eventFingerprint: fingerprint,
+        sourceReferenceHashes: [reference],
+        sourceIds: [source.sourceId],
+        referenceHash: referenceHash,
+        occurredAt: event.occurredAtUtc,
+        amountMinor: event.amountMinor,
+        currency: event.currency,
+        eventType: classified.type,
+      ),
+      event,
+      classified,
+      sourceLabel: source.sourceType.name,
+      createdAt: _clock.nowUtc(),
+    );
+  }
 
-    final now = _clock.nowUtc();
-    final entry = FinancialEventIndexEntry(
-      eventFingerprint: fingerprint,
-      sourceReferenceHashes: [reference],
-      sourceIds: [source.sourceId],
-      referenceHash: referenceHash,
-      occurredAt: event.occurredAtUtc,
-      amountMinor: event.amountMinor,
-      currency: event.currency,
-      eventType: classified.type,
+  /// Classifies the message of a waiting event again. The event keeps its
+  /// fingerprint and sources. An event that turns out not to be spending is
+  /// dropped; any other stays in the queue with a refreshed suggestion,
+  /// even when it is now certain, because only the user counts a waiting
+  /// item.
+  Future<IngestionOutcome> _reclassify(
+    StoreTransaction tx,
+    MessageSource source,
+    SourceMessage message,
+    String fingerprint,
+  ) async {
+    final existing = await _processor.find(tx, fingerprint);
+    final item =
+        existing == null ||
+            existing.processingStatus != ProcessingStatus.pendingReview
+        ? null
+        : await _repository.pendingItem(fingerprint, tx);
+    if (existing == null || item == null) return IngestionOutcome.duplicate;
+    final context = await _loadContext(tx);
+    final outcome = _parse(message, context);
+    if (outcome is! ParsedEventOutcome) return IngestionOutcome.duplicate;
+    final event = outcome.event;
+    final classified = classifier.classify(event, context);
+    if (classified.disposition == Disposition.skip) {
+      await _processor.reverse(
+        tx,
+        fingerprint,
+        status: ProcessingStatus.ignored,
+      );
+      _repository.deletePending(tx, fingerprint);
+      return IngestionOutcome.notSpending;
+    }
+    await _settle(
+      tx,
+      FinancialEventIndexEntry(
+        eventFingerprint: fingerprint,
+        sourceReferenceHashes: existing.sourceReferenceHashes,
+        sourceIds: existing.sourceIds,
+        referenceHash: existing.referenceHash,
+        occurredAt: event.occurredAtUtc,
+        amountMinor: event.amountMinor,
+        currency: event.currency,
+        eventType: classified.type,
+      ),
+      event,
+      classified,
+      sourceLabel: item.sourceReference,
+      createdAt: item.createdAt,
+      keepWaiting: true,
+    );
+    return IngestionOutcome.reclassified;
+  }
+
+  static EventDirection _directionOf(ParsedEvent event) =>
+      event.isOutflow ? EventDirection.outflow : EventDirection.inflow;
+
+  /// Completes [base] with the classification and either counts it or
+  /// leaves it waiting for the user.
+  Future<IngestionOutcome> _settle(
+    StoreTransaction tx,
+    FinancialEventIndexEntry base,
+    ParsedEvent event,
+    ClassifiedEvent classified, {
+    required String sourceLabel,
+    required DateTime createdAt,
+    bool keepWaiting = false,
+  }) async {
+    final direction = _directionOf(event);
+    final entry = base.copyWith(
       direction: direction,
       accountId: classified.accountId,
-      counterAccountId: classified.type == FinancialEventType.cashWithdrawal
-          ? await _accounts.ensureCashWallet(tx, event.currency, now)
-          : classified.counterAccountId,
       creditCardId: classified.creditCardId,
-      merchantId: classified.type.usesCategory ? classified.merchantId : null,
+      merchantId: classified.merchantId,
       categoryId: classified.categoryId,
     );
+    final fingerprint = entry.eventFingerprint;
     await _rememberMerchant(tx, classified);
 
-    if (classified.needsReview) {
+    if (classified.disposition == Disposition.ask || keepWaiting) {
       await _processor.put(tx, entry);
       _repository.putPending(
         tx,
@@ -265,23 +304,22 @@ class IngestionPipeline {
           currency: event.currency,
           occurredAt: event.occurredAtUtc,
           suggestedType: classified.type,
-          confidence: classified.confidence,
-          reason: classified.reviewReason!,
-          sourceReference: source.sourceType.name,
+          sourceReference: sourceLabel,
           paymentSource: classified.paymentSource,
-          createdAt: now,
+          createdAt: createdAt,
           outflow: direction == EventDirection.outflow,
-          cardSide: ReviewRules.isCardSide(entry),
           merchantName: classified.merchantName,
           merchantId: classified.merchantId,
           merchantKey: classified.merchantKey,
           accountId: classified.accountId,
           creditCardId: classified.creditCardId,
           suggestedCategoryId: classified.categoryId,
-          suggestedCreditCardId: classified.suggestedCreditCardId,
-          suggestedCounterAccountId: classified.suggestedCounterAccountId,
-          counterpartFingerprint: classified.counterpartFingerprint,
           explanation: classified.explanation,
+          settlementCurrency: classified.settlementCurrency,
+          unclear: classified.unclear,
+          eitherSide: classified.eitherSide,
+          alternativeType: classified.alternativeType,
+          alternativeIsNotSpending: classified.alternativeIsNotSpending,
         ),
       );
       return IngestionOutcome.queuedForReview;
@@ -292,14 +330,12 @@ class IngestionPipeline {
       tx,
       RecentActivity(
         id: fingerprint,
-        title: applied.eventType.usesCategory
-            ? classified.merchantName ?? applied.eventType.label
-            : applied.eventType.label,
+        title: classified.merchantName ?? applied.eventType.label,
         amountMinor: applied.amountMinor,
         currency: applied.currency,
         occurredAt: applied.occurredAt,
         eventType: applied.eventType,
-        processedAt: now,
+        processedAt: _clock.nowUtc(),
         categoryId: applied.categoryId,
         merchantKey: classified.merchantKey,
         autoApplied: true,
@@ -312,12 +348,11 @@ class IngestionPipeline {
       ClassificationContext(
         accounts: await _accounts.accounts(reader),
         cards: await _accounts.cards(reader),
-        statements: await _accounts.statements(reader: reader),
         book: await _repository.ruleBook(reader),
       );
 
   /// Keeps the display name of a newly seen merchant so that merchant
-  /// aggregates can be shown by name.
+  /// totals can be shown by name.
   Future<void> _rememberMerchant(
     StoreTransaction tx,
     ClassifiedEvent classified,
@@ -357,7 +392,8 @@ class IngestionPipeline {
     FinancialEventIndexEntry? best;
     Duration? bestGap;
     for (final entry in sameAmount) {
-      if (entry.direction != direction ||
+      if (!entry.eventType.usesCategory ||
+          entry.direction != direction ||
           entry.processingStatus == ProcessingStatus.reversed ||
           entry.sourceIds.contains(source.sourceId) ||
           entry.accountId != classified.accountId) {
@@ -373,79 +409,13 @@ class IngestionPipeline {
           entry.sourceIds.any(
             (id) => id == 'manual' || id.startsWith('statement:'),
           );
-      final isDividend =
-          event.kind == ParsedKind.dividendCredit &&
-          entry.eventType == FinancialEventType.dividend;
-      final window = isDividend
-          ? dividendWindow
-          : coarse
-          ? dateOnlyWindow
-          : crossSourceWindow;
       final gap = entry.occurredAt.difference(event.occurredAtUtc).abs();
-      if (gap > window) continue;
+      if (gap > (coarse ? dateOnlyWindow : crossSourceWindow)) continue;
       if (bestGap == null || gap < bestGap) {
         best = entry;
         bestGap = gap;
       }
     }
     return best;
-  }
-
-  /// A known own-account transfer whose other account now reports its side.
-  FinancialEventIndexEntry? _mirrorTransferLeg(
-    List<FinancialEventIndexEntry> sameAmount,
-    ParsedEvent event,
-    BankAccount? account,
-    EventDirection direction,
-  ) {
-    if (account == null ||
-        (event.kind != ParsedKind.bankDebit &&
-            event.kind != ParsedKind.bankCredit)) {
-      return null;
-    }
-    return sameAmount
-        .where(
-          (entry) =>
-              entry.eventType == FinancialEventType.internalTransfer &&
-              entry.isApplied &&
-              entry.counterAccountId == account.id &&
-              entry.direction != direction &&
-              entry.reconciliationGroupId == null &&
-              entry.occurredAt.difference(event.occurredAtUtc).abs() <=
-                  EventClassifier.transferMatchWindow,
-        )
-        .firstOrNull;
-  }
-
-  /// Unreconciled debits or credits of the same amount on another own
-  /// account: the possible other half of a transfer.
-  List<FinancialEventIndexEntry> _oppositeLegs(
-    List<FinancialEventIndexEntry> sameAmount,
-    ParsedEvent event,
-    BankAccount account,
-    EventDirection direction,
-    ClassificationContext context,
-  ) {
-    if (event.kind != ParsedKind.bankDebit &&
-        event.kind != ParsedKind.bankCredit) {
-      return const [];
-    }
-    final ownAccounts = {for (final item in context.accounts) item.id};
-    return [
-      for (final entry in sameAmount)
-        if ((entry.eventType == FinancialEventType.bankDebit ||
-                entry.eventType == FinancialEventType.bankCredit ||
-                entry.eventType == FinancialEventType.otherIncome) &&
-            entry.direction != direction &&
-            entry.accountId != null &&
-            entry.accountId != account.id &&
-            ownAccounts.contains(entry.accountId) &&
-            entry.reconciliationGroupId == null &&
-            (entry.isApplied ||
-                entry.processingStatus == ProcessingStatus.pendingReview) &&
-            entry.occurredAt.difference(event.occurredAtUtc).abs() <=
-                EventClassifier.transferMatchWindow)
-          entry,
-    ];
   }
 }

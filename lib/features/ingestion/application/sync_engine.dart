@@ -23,6 +23,7 @@ class SyncReport {
 
   int get applied => count(IngestionOutcome.applied);
   int get queuedForReview => count(IngestionOutcome.queuedForReview);
+  int get notSpending => count(IngestionOutcome.notSpending);
   int get failed => count(IngestionOutcome.failed);
   int get skipped =>
       count(IngestionOutcome.duplicate) +
@@ -35,15 +36,14 @@ class SyncReport {
     if (status == SyncStatus.failed) return 'Sync failed: $error';
     if (fetched == 0) return 'Nothing new to import';
     final parts = [
-      if (applied > 0) '$applied applied',
-      if (queuedForReview > 0) '$queuedForReview to review',
-      if (count(IngestionOutcome.statementRecorded) > 0)
-        '${count(IngestionOutcome.statementRecorded)} statements',
+      if (applied > 0) '$applied categorised',
+      if (queuedForReview > 0) '$queuedForReview to categorise',
+      if (notSpending > 0) '$notSpending not spending',
       if (skipped > 0) '$skipped already known',
       if (excluded > 0) '$excluded not financial',
       if (failed > 0) '$failed could not be read',
     ];
-    return parts.join(', ');
+    return parts.isEmpty ? 'Nothing new to import' : parts.join(', ');
   }
 }
 
@@ -75,6 +75,24 @@ class SyncEngine {
   void register(MessageSource source) => _sources[source.sourceId] = source;
 
   MessageSource? source(String sourceId) => _sources[sourceId];
+
+  Iterable<MessageSource> get sources => _sources.values;
+
+  /// Classifies again the events still waiting for a category whose
+  /// messages any source can still read, received at or after [sinceUtc].
+  /// Nothing new is imported and no checkpoint moves.
+  Future<Map<IngestionOutcome, int>> recheck(DateTime sinceUtc) async {
+    final counts = <IngestionOutcome, int>{};
+    for (final source in _sources.values.toList()) {
+      final messages = [...await source.reread(sinceUtc)]
+        ..sort((a, b) => a.receivedAtUtc.compareTo(b.receivedAtUtc));
+      for (final message in messages) {
+        final outcome = await _pipeline.recheck(source, message);
+        counts[outcome] = (counts[outcome] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }
 
   /// Whether the source has been synchronised before.
   Future<bool> hasCheckpoint(String sourceId) async =>
@@ -140,7 +158,7 @@ class SyncEngine {
           lastProcessedNativeId: lastNativeId,
         ),
       );
-    } catch (error) {
+    } on Object catch (error) {
       report.status = SyncStatus.failed;
       report.error = _describe(error);
       await _repository.saveCheckpoint(checkpoint.fail(report.error!));

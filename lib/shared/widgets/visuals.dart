@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../features/events/domain/financial_event_type.dart';
-import '../../features/goals/domain/financial_goal.dart';
-import '../../features/goals/domain/goal_status.dart';
 import '../../features/investments/domain/investment_holding.dart';
 
 /// Runs a user action and reports the outcome in a snack bar. Domain
@@ -22,7 +20,7 @@ Future<bool> runAction(
         ..showSnackBar(SnackBar(content: Text(success)));
     }
     return true;
-  } catch (error) {
+  } on Object catch (error) {
     messenger
       ?..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(error.toString())));
@@ -61,6 +59,9 @@ String formatDay(DateTime utc, Duration localOffset) =>
 
 String formatDate(DateTime utc, Duration localOffset) =>
     DateFormat.yMMMd().format(utc.toUtc().add(localOffset));
+
+String formatDateTime(DateTime utc, Duration localOffset) =>
+    DateFormat.yMMMd().add_jm().format(utc.toUtc().add(localOffset));
 
 String formatMonth(String monthKey) => DateFormat.yMMMM().format(
   DateTime.utc(
@@ -127,41 +128,6 @@ class Visuals {
     return const CategoryVisual(Icons.help_outline_rounded, Color(0xFF90A4AE));
   }
 
-  static CategoryVisual goal(GoalCategory category) => switch (category) {
-    GoalCategory.trip => const CategoryVisual(
-      Icons.flight_takeoff_rounded,
-      Color(0xFF0288D1),
-    ),
-    GoalCategory.purchase => const CategoryVisual(
-      Icons.shopping_cart_rounded,
-      Color(0xFFD81B60),
-    ),
-    GoalCategory.vehicle => const CategoryVisual(
-      Icons.directions_car_rounded,
-      Color(0xFF5E35B1),
-    ),
-    GoalCategory.gadget => const CategoryVisual(
-      Icons.devices_rounded,
-      Color(0xFF00897B),
-    ),
-    GoalCategory.homeImprovement => const CategoryVisual(
-      Icons.chair_rounded,
-      Color(0xFFEF6C00),
-    ),
-    GoalCategory.emergencyFund => const CategoryVisual(
-      Icons.health_and_safety_rounded,
-      Color(0xFFE53935),
-    ),
-    GoalCategory.education => const CategoryVisual(
-      Icons.school_rounded,
-      Color(0xFF7CB342),
-    ),
-    GoalCategory.custom => const CategoryVisual(
-      Icons.flag_rounded,
-      Color(0xFF546E7A),
-    ),
-  };
-
   static IconData investment(InvestmentType type) => switch (type) {
     InvestmentType.mutualFund => Icons.pie_chart_rounded,
     InvestmentType.stock => Icons.show_chart_rounded,
@@ -174,36 +140,16 @@ class Visuals {
 
   static IconData event(FinancialEventType type) => switch (type) {
     FinancialEventType.bankDebit => Icons.north_east_rounded,
-    FinancialEventType.bankCredit ||
-    FinancialEventType.otherIncome => Icons.south_west_rounded,
     FinancialEventType.creditCardPurchase => Icons.credit_card_rounded,
     FinancialEventType.creditCardRefund ||
     FinancialEventType.bankRefund => Icons.undo_rounded,
-    FinancialEventType.creditCardBillPayment => Icons.credit_score_rounded,
     FinancialEventType.creditCardFee ||
     FinancialEventType.creditCardInterest => Icons.percent_rounded,
-    FinancialEventType.internalTransfer => Icons.swap_horiz_rounded,
     FinancialEventType.investmentContribution ||
-    FinancialEventType.investmentWithdrawal ||
-    FinancialEventType.investmentReturn => Icons.trending_up_rounded,
+    FinancialEventType.investmentWithdrawal => Icons.trending_up_rounded,
     FinancialEventType.dividend => Icons.paid_rounded,
-    FinancialEventType.cashWithdrawal => Icons.local_atm_rounded,
-    FinancialEventType.salary => Icons.work_rounded,
-    FinancialEventType.goalContribution ||
-    FinancialEventType.goalWithdrawal => Icons.savings_rounded,
     FinancialEventType.unknown => Icons.help_outline_rounded,
   };
-
-  static Color status(GoalStatus status, ColorScheme scheme) =>
-      switch (status) {
-        GoalStatus.onTrack || GoalStatus.completed => const Color(0xFF2E7D32),
-        GoalStatus.atRisk => const Color(0xFFEF6C00),
-        GoalStatus.behindSchedule => scheme.error,
-        GoalStatus.active => scheme.primary,
-        GoalStatus.planning ||
-        GoalStatus.paused ||
-        GoalStatus.cancelled => scheme.outline,
-      };
 
   /// Green for gains, the error colour for losses.
   static Color gain(int amountMinor, ColorScheme scheme) =>

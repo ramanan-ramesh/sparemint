@@ -1,5 +1,7 @@
-/// What a message says happened, before reconciliation with the user's
-/// accounts decides the final event type.
+import 'classification/classification_result.dart';
+
+/// What a message says happened, before the user's accounts and rules decide
+/// whether it is spending.
 enum ParsedKind {
   bankDebit,
   bankCredit,
@@ -38,9 +40,18 @@ class ParsedEvent {
     this.merchantRaw,
     this.reference,
     this.hints = const {},
+    this.accountInstitution,
+    this.cardInstitution,
+    this.confidence = ConfidenceLevel.high,
+    this.issues = const [],
+    this.instrumentUncertain = false,
+    this.alternativeKind,
   });
 
   final ParsedKind kind;
+
+  /// In [currency], which is the currency the message states and not
+  /// necessarily the one the account or card is kept in.
   final int amountMinor;
   final String currency;
   final DateTime occurredAtUtc;
@@ -58,6 +69,23 @@ class ParsedEvent {
   final String? reference;
   final Set<ParsedHint> hints;
 
+  /// Bank codes of the institutions the message names for the account and
+  /// the card. Null when it names none, as statement rows do.
+  final String? accountInstitution;
+  final String? cardInstitution;
+
+  /// How well the message supports [kind].
+  final ConfidenceLevel confidence;
+
+  /// What is missing or contradictory, in words.
+  final List<String> issues;
+
+  /// The message names a card that may be a debit or a credit card.
+  final bool instrumentUncertain;
+
+  /// The other reading of the message when [kind] is not certain.
+  final ParsedKind? alternativeKind;
+
   bool get isOutflow =>
       kind == ParsedKind.bankDebit ||
       kind == ParsedKind.cardPurchase ||
@@ -65,25 +93,6 @@ class ParsedEvent {
       kind == ParsedKind.cardInterest ||
       kind == ParsedKind.atmWithdrawal ||
       kind == ParsedKind.investmentDebit;
-}
-
-/// A statement notice. It creates a statement and moves no money.
-class ParsedStatement {
-  const ParsedStatement({
-    required this.cardLast4,
-    required this.totalDueMinor,
-    required this.currency,
-    required this.statementDateUtc,
-    required this.dueDateUtc,
-    this.minimumDueMinor = 0,
-  });
-
-  final String cardLast4;
-  final int totalDueMinor;
-  final int minimumDueMinor;
-  final String currency;
-  final DateTime statementDateUtc;
-  final DateTime dueDateUtc;
 }
 
 sealed class ParseOutcome {
@@ -96,10 +105,10 @@ class ParsedEventOutcome extends ParseOutcome {
   final ParsedEvent event;
 }
 
-class ParsedStatementOutcome extends ParseOutcome {
-  const ParsedStatementOutcome(this.statement);
-
-  final ParsedStatement statement;
+/// A message that reports no transaction of its own, such as a card
+/// statement notice. Nothing is recorded for it.
+class ParsedNotice extends ParseOutcome {
+  const ParsedNotice();
 }
 
 /// The message looks financial but could not be understood. [reason] is a

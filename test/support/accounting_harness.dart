@@ -11,9 +11,7 @@ import 'package:sparemint/features/events/data/aggregate_repository.dart';
 import 'package:sparemint/features/events/domain/financial_aggregate.dart';
 import 'package:sparemint/features/events/domain/financial_event_index_entry.dart';
 import 'package:sparemint/features/events/domain/financial_event_type.dart';
-import 'package:sparemint/features/goals/application/goal_service.dart';
-import 'package:sparemint/features/goals/data/goal_repository.dart';
-import 'package:sparemint/features/goals/domain/goal_funding_records.dart';
+import 'package:sparemint/features/ingestion/application/event_classifier.dart';
 import 'package:sparemint/features/ingestion/application/ingestion_pipeline.dart';
 import 'package:sparemint/features/ingestion/application/review_service.dart';
 import 'package:sparemint/features/ingestion/application/sync_engine.dart';
@@ -24,34 +22,23 @@ import 'package:sparemint/features/ingestion/domain/source_checkpoint.dart';
 import 'package:sparemint/features/investments/application/investment_service.dart';
 import 'package:sparemint/features/investments/data/investment_repository.dart';
 
-/// Wires the application services against [store] with one bank
-/// account (`bank`, ••1234), a second own account (`bank2`, ••5678) and one
-/// credit card (`card`, ••4321). Message dates are read as UTC.
+/// Wires the application services against [store]. [seedInstruments] adds
+/// one bank account (`bank`, ••1234), a second own account (`bank2`,
+/// ••5678) and one credit card (`card`, ••4321). Message dates are read as
+/// UTC.
 class AccountingHarness {
-  AccountingHarness(this.store, {DateTime? now})
+  AccountingHarness(this.store, {DateTime? now, bool countBuiltInRules = true})
     : clock = FixedClock(now ?? DateTime.utc(2026, 12, 20, 10)) {
     accounts = AccountsRepository(store, collections);
     aggregates = AggregateRepository(store, collections);
     processor = FinancialEventProcessor(collections, aggregates);
-    goalRepository = GoalRepository(store, collections);
     investmentRepository = InvestmentRepository(store, collections);
-    holdings.fallback = investmentRepository;
     investments = InvestmentService(
       store: store,
       repository: investmentRepository,
-      goals: goalRepository,
-      aggregates: aggregates,
       processor: processor,
       clock: clock,
       ids: ids,
-    );
-    goals = GoalService(
-      store: store,
-      repository: goalRepository,
-      processor: processor,
-      clock: clock,
-      ids: ids,
-      holdings: holdings,
     );
     ingestion = IngestionRepository(store, collections);
     pipeline = IngestionPipeline(
@@ -61,6 +48,7 @@ class AccountingHarness {
       processor: processor,
       clock: clock,
       parser: const FinancialMessageParser(localOffset: Duration.zero),
+      classifier: EventClassifier(countBuiltInRules: countBuiltInRules),
     );
     sync = SyncEngine(
       repository: ingestion,
@@ -73,11 +61,9 @@ class AccountingHarness {
       repository: ingestion,
       accounts: accounts,
       processor: processor,
-      pipeline: pipeline,
       clock: clock,
       ids: ids,
-      sourceLookup: sync.source,
-      investments: investments,
+      rereader: sync.recheck,
     );
   }
 
@@ -85,12 +71,9 @@ class AccountingHarness {
   final FixedClock clock;
   final Collections collections = const Collections('local');
   final IdGenerator ids = IdGenerator();
-  final FakeHoldings holdings = FakeHoldings();
   late final AccountsRepository accounts;
   late final AggregateRepository aggregates;
   late final FinancialEventProcessor processor;
-  late final GoalRepository goalRepository;
-  late final GoalService goals;
   late final InvestmentRepository investmentRepository;
   late final InvestmentService investments;
   late final IngestionRepository ingestion;
@@ -108,7 +91,6 @@ class AccountingHarness {
         institution: 'HDFC',
         last4: '1234',
         currency: 'INR',
-        balanceMinor: 10000000,
         createdAt: created,
       ),
     );
@@ -119,7 +101,6 @@ class AccountingHarness {
         institution: 'ICICI',
         last4: '5678',
         currency: 'INR',
-        balanceMinor: 5000000,
         createdAt: created.add(const Duration(days: 1)),
       ),
     );
@@ -142,13 +123,9 @@ class AccountingHarness {
     DateTime? at,
     String currency = 'INR',
     String? accountId,
-    String? counterAccountId,
     String? creditCardId,
     String? categoryId,
     String? merchantId,
-    String? goalId,
-    String? goalBudgetItemId,
-    String? savingsAllocationId,
     bool dividendReinvested = false,
   }) => FinancialEventIndexEntry(
     eventFingerprint: fingerprint ?? 'evt-${_sequence++}',
@@ -157,13 +134,9 @@ class AccountingHarness {
     currency: currency,
     eventType: type,
     accountId: accountId,
-    counterAccountId: counterAccountId,
     creditCardId: creditCardId,
     categoryId: categoryId,
     merchantId: merchantId,
-    goalId: goalId,
-    goalBudgetItemId: goalBudgetItemId,
-    savingsAllocationId: savingsAllocationId,
     dividendReinvested: dividendReinvested,
   );
 
@@ -175,46 +148,10 @@ class AccountingHarness {
     String currency = 'INR',
   ]) => aggregates.month(key, currency);
 
-  Future<int> balance(String accountId) async =>
-      (await store.get(collections.accounts, accountId))!['balanceMinor']
-          as int;
-
-  Future<int> outstanding([String cardId = 'card']) async =>
-      (await store.get(collections.creditCards, cardId))!['outstandingMinor']
-          as int;
-
   Future<List<FinancialEventIndexEntry>> indexEntries() async =>
       (await store.list(
         collections.financialEventIndex,
       )).map(FinancialEventIndexEntry.fromJson).toList();
-}
-
-/// Holding values for goals: real holdings from [fallback], overridden by
-/// the fixed [values] a test puts in.
-class FakeHoldings implements HoldingValueSource {
-  final Map<String, HoldingValue> values = {};
-  HoldingValueSource? fallback;
-
-  void put(
-    String id, {
-    required int valueMinor,
-    required int costMinor,
-    double units = 100,
-    String currency = 'INR',
-  }) => values[id] = HoldingValue(
-    holdingId: id,
-    name: id,
-    currency: currency,
-    units: units,
-    currentValueMinor: valueMinor,
-    costBasisMinor: costMinor,
-  );
-
-  @override
-  Future<Map<String, HoldingValue>> holdingValues(StoreReader reader) async => {
-    ...?await fallback?.holdingValues(reader),
-    ...values,
-  };
 }
 
 /// A scriptable source. Depending on [cursorType] it behaves like a
@@ -299,8 +236,8 @@ class FakeSource extends MessageSource {
   }
 
   @override
-  Future<SourceMessage?> fetchByNativeId(String nativeId) async =>
-      mailbox.where((message) => message.nativeId == nativeId).firstOrNull;
+  Future<List<SourceMessage>> reread(DateTime sinceUtc) async =>
+      _since(sinceUtc);
 }
 
 /// Fails one transaction after [failAfter] successful ones, like a crash

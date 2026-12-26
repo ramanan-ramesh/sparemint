@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparemint/features/ingestion/application/sms_auto_importer.dart';
+import 'package:sparemint/features/ingestion/application/sync_engine.dart';
 import 'package:sparemint/features/ingestion/data/sms_inbox_source.dart';
 import 'package:sparemint/features/ingestion/domain/message_source.dart';
 
@@ -95,5 +96,20 @@ void main() {
       (await h.ingestion.checkpoint('sms-inbox'))!.lastProcessedNativeId,
       '3',
     );
+  });
+
+  test('notifies after an import run so Review can be re-checked', () async {
+    SyncReport? imported;
+    importer = SmsAutoImporter(
+      source: importer.source,
+      sync: h.sync,
+      onImported: (report) => imported = report,
+    )..source.initialWindow = const Duration(days: 7);
+    gateway.inbox.add(sms('1', spend, now));
+
+    final report = await importer.syncNow();
+
+    expect(report, same(imported));
+    expect(imported!.applied, 1);
   });
 }

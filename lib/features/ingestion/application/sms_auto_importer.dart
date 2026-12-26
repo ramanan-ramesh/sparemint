@@ -4,16 +4,19 @@ import '../data/sms_inbox_source.dart';
 import '../domain/source_checkpoint.dart';
 import 'sync_engine.dart';
 
-/// Keeps the review queue fed from the phone's SMS inbox: once at start, on
-/// demand (for example when the app returns to the foreground) and whenever
-/// a message arrives while the app runs.
+/// Keeps the inbox fed from the phone's SMS: once at start, on demand (for
+/// example when the app returns to the foreground) and whenever a message
+/// arrives while the app runs.
 class SmsAutoImporter {
-  SmsAutoImporter({required this.source, required this.sync});
+  SmsAutoImporter({required this.source, required this.sync, this.onImported});
 
   static const int _maxBatches = 20;
 
   final SmsInboxSource source;
   final SyncEngine sync;
+
+  /// Called after an import run that read at least one message.
+  final void Function(SyncReport report)? onImported;
   StreamSubscription<void>? _subscription;
   Future<SyncReport?>? _running;
   bool _again = false;
@@ -73,6 +76,7 @@ class SmsAutoImporter {
         }
       }
     } while (_again);
+    if (total != null && total.fetched > 0) onImported?.call(total);
     return total;
   }
 

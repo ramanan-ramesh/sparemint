@@ -1,7 +1,5 @@
 import '../features/accounts/domain/bank_account.dart';
 import '../features/accounts/domain/credit_card.dart';
-import '../features/goals/domain/financial_goal.dart';
-import '../features/goals/domain/goal_funding_records.dart';
 import '../features/ingestion/data/push_message_source.dart';
 import '../features/ingestion/domain/merchant_rules.dart';
 import '../features/ingestion/domain/message_source.dart';
@@ -11,7 +9,8 @@ import 'app_services.dart';
 
 /// Fills an empty app with four months of plausible activity so that every
 /// screen can be explored. Bank and card activity is fed through the real
-/// ingestion pipeline as messages; nothing bypasses the accounting rules.
+/// ingestion pipeline as messages, including ones that are not spending
+/// and must leave no trace; nothing bypasses the accounting rules.
 class SampleData {
   const SampleData._();
 
@@ -43,7 +42,6 @@ class SampleData {
         last4: '1234',
         kind: AccountKind.salary,
         currency: 'INR',
-        balanceMinor: 12000000,
         createdAt: created,
       ),
     );
@@ -54,7 +52,6 @@ class SampleData {
         institution: 'ICICI Bank',
         last4: '5678',
         currency: 'INR',
-        balanceMinor: 6000000,
         createdAt: created.add(const Duration(minutes: 1)),
       ),
     );
@@ -65,7 +62,6 @@ class SampleData {
         issuer: 'AXIS',
         last4: '4321',
         currency: 'INR',
-        creditLimitMinor: 20000000,
         createdAt: created,
       ),
     );
@@ -99,7 +95,6 @@ class SampleData {
       currency: 'INR',
       units: 420,
       investedMinor: 21000000,
-      dividendAccountId: 'sample-hdfc',
       asOf: created,
     );
     final shares = await services.investments.createHolding(
@@ -109,52 +104,6 @@ class SampleData {
       units: 50,
       investedMinor: 12000000,
       asOf: created,
-    );
-
-    final trip = await services.goals.createGoal(
-      name: 'Japan trip',
-      description: 'Two weeks in spring',
-      category: GoalCategory.trip,
-      currency: 'INR',
-      targetMinor: 30000000,
-      startDate: created,
-      targetDate: DateTime.utc(today.year, today.month + 8, 15),
-      plannedContributionMinor: 2500000,
-    );
-    final flights = await services.goals.addBudgetItem(
-      trip.id,
-      'Flights',
-      9000000,
-    );
-    await services.goals.addBudgetItem(trip.id, 'Accommodation', 8000000);
-    await services.goals.addBudgetItem(trip.id, 'Food', 4000000);
-    await services.goals.addBudgetItem(trip.id, 'Activities', 4000000);
-    final emergency = await services.goals.createGoal(
-      name: 'Emergency fund',
-      category: GoalCategory.emergencyFund,
-      currency: 'INR',
-      targetMinor: 50000000,
-      startDate: created,
-      plannedContributionMinor: 1000000,
-    );
-    final laptop = await services.goals.createGoal(
-      name: 'New laptop',
-      category: GoalCategory.gadget,
-      currency: 'INR',
-      targetMinor: 12000000,
-      startDate: at(2, 1)!,
-      targetDate: DateTime.utc(today.year, today.month + 3, 1),
-      plannedContributionMinor: 1500000,
-    );
-    final pot = await services.goals.createSavings(
-      name: 'Rainy day',
-      currency: 'INR',
-    );
-    await services.goals.linkInvestment(
-      FundingOwner.goal(emergency.id),
-      fund.id,
-      basis: AllocationBasis.percentage,
-      value: 40,
     );
 
     final sms = PushMessageSource(
@@ -174,16 +123,11 @@ class SampleData {
       );
     }
 
-    var cycleTotal = 0;
-    void card(DateTime? when, int rupees, String merchant) {
-      if (when == null) return;
-      cycleTotal += rupees;
-      message(
-        when,
-        'Rs.$rupees.00 spent on Axis Bank Card XX4321 at $merchant. Avl Lmt '
-        'Rs.150000',
-      );
-    }
+    void card(DateTime? when, int rupees, String merchant) => message(
+      when,
+      'Rs.$rupees.00 spent on Axis Bank Card XX4321 at $merchant. Avl Lmt '
+      'Rs.150000',
+    );
 
     void upi(DateTime? when, int rupees, String handle) => message(
       when,
@@ -215,32 +159,6 @@ class SampleData {
       card(at(monthsAgo, 16), 2400 - age * 150, 'AMAZON');
       card(at(monthsAgo, 18), 2500, 'HPCL FILLING STATION');
 
-      final contributionDay = at(monthsAgo, 7);
-      if (contributionDay != null) {
-        await services.goals.contribute(
-          FundingOwner.goal(trip.id),
-          2500000,
-          at: contributionDay,
-        );
-        await services.goals.contribute(
-          FundingOwner.goal(emergency.id),
-          1000000,
-          at: contributionDay,
-        );
-        await services.goals.contribute(
-          FundingOwner.savings(pot.id),
-          500000,
-          at: contributionDay,
-        );
-        if (monthsAgo <= 1) {
-          await services.goals.contribute(
-            FundingOwner.goal(laptop.id),
-            2000000,
-            at: contributionDay,
-          );
-        }
-      }
-
       if (monthsAgo > 0) {
         // Past months: the monthly investment and the month-end valuation.
         price *= 1.02;
@@ -248,7 +166,6 @@ class SampleData {
           fund.id,
           1000000,
           units: double.parse((10000 / price).toStringAsFixed(3)),
-          fromAccountId: 'sample-hdfc',
           at: at(monthsAgo, 6),
         );
         final monthEnd = at(monthsAgo - 1, 0, 18)!;
@@ -266,20 +183,19 @@ class SampleData {
           at: monthEnd,
         );
 
-        // The statement of the cycle and its payment early next month.
+        // The card's statement notice and the payment of its bill. Neither
+        // is spending: the purchases were counted when they were made.
         message(
           at(monthsAgo, 25),
           'Your Axis Bank Credit Card XX4321 statement is generated. Total '
-          'amount due: Rs.$cycleTotal.00. Minimum amount due: '
-          'Rs.${cycleTotal ~/ 20}.00. Due date: '
+          'amount due: Rs.9400.00. Minimum amount due: Rs.470.00. Due date: '
           '${_date(DateTime.utc(today.year, today.month - monthsAgo + 1, 8))}.',
         );
         message(
           at(monthsAgo - 1, 4),
-          'Rs.$cycleTotal.00 debited from A/c XX1234 towards AXIS BANK CREDIT '
-          'CARD XX4321 bill payment. Ref ${800000 + age}.',
+          'Rs.9400.00 debited from A/c XX1234 towards AXIS BANK CREDIT CARD '
+          'XX4321 bill payment. Ref ${800000 + age}.',
         );
-        cycleTotal = 0;
       } else {
         message(
           at(0, 6),
@@ -308,8 +224,9 @@ class SampleData {
       'XX4321.',
     );
 
-    // Recent items that need the user: an unknown merchant, an unexplained
-    // debit and credit, an OTP that must be ignored and an unreadable alert.
+    // Recent items: an unknown merchant and a payee without a category,
+    // which wait for the user, and a credit, an OTP and an unreadable alert,
+    // which must leave no trace.
     card(at(0, 2, 19), 1240, 'GREEN LEAF ORGANICS');
     upi(at(0, 3, 10), 15000, 'priya.s');
     message(
@@ -330,14 +247,13 @@ class SampleData {
     final report = await services.sync.sync(sms);
     if (report.error != null) throw StateError(report.error!);
 
-    // The purchase of the flights is spending attributed to the trip, and
-    // the dividend recorded on the holding is linked to its bank credit.
-    await services.goals.recordExpense(
-      trip.id,
-      6200000,
+    // An expense no message reported, added by hand.
+    await services.review.recordManual(
+      amountMinor: 6200000,
+      currency: 'INR',
+      merchantName: 'Flights to Tokyo',
       categoryId: 'travel',
       creditCardId: 'sample-axis',
-      budgetItemId: flights.id,
       at: at(1, 20),
     );
     await services.investments.recordDividend(fund.id, 125000, at: at(1, 16));
