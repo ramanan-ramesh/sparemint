@@ -1,22 +1,17 @@
 # Sparemint architecture
 
-Sparemint is a personal finance companion covering expenses, income, goals, savings,
-investments and source reconciliation. This document is the implementation proposal for the
-"Goals, Savings, Investments and Checkpoint-Driven Expense Tracking" amendment and the
-reference for how the code is organised. What the app must do, and what users need to know to
-use it, is specified in [REQUIREMENTS.md](REQUIREMENTS.md); the decisions behind the
-user-facing behaviour are recorded in section 13 and the runtime facts that affect usage in
-section 14.
+Sparemint tracks what one person spends, by category, with investment holdings and salary
+history alongside. This document is the reference for how the code is organised. What the
+app must do, and what users need to know to use it, is specified in
+[REQUIREMENTS.md](REQUIREMENTS.md); the decisions behind the user-facing behaviour are
+recorded in section 13 and the runtime facts that affect usage in section 14.
 
 ## 1. Starting point and assumptions
 
-The repository was an empty `flutter create` scaffold when this work started. The amendment
-refers to an existing investment domain, BLoCs, parsers and a Firestore architecture; none of
-them existed, so the following decisions were taken:
-
 | Topic | Decision |
 | --- | --- |
-| Investments | One investment domain (`features/investments`) is built and extended by goals. There is no second investment subsystem. |
+| Scope | Expenses by category. The app is not a set of books: it keeps no account balances, card dues, statements, income, transfers, goals or savings pots (D-16). Earlier versions did; that code is gone and data of those kinds that is still stored is ignored (§12). |
+| Investments | One investment domain (`features/investments`): holdings, valuations, dividends. |
 | Persistence | Cloud Firestore under `users/{uid}/{collection}/{id}`, signed in with Firebase Auth (e-mail and password, Google). `DocumentStore` loads the user's collections into memory, runs atomic transactions against that copy and writes each commit through as Firestore batches; Firestore's offline persistence keeps the app working without a connection (§14). |
 | User | The signed-in Firebase Auth user; its uid scopes every path. |
 | State management | `flutter_bloc` cubits that reload when the store reports a change. |
@@ -29,15 +24,14 @@ them existed, so the following decisions were taken:
 lib/
   core/                 money, periods, hashing, clock, document store
   features/
-    accounts/           bank accounts, credit cards, statements, bank catalogue (assets/banks)
+    accounts/           bank accounts and credit cards as instruments, bank catalogue (assets/banks)
     events/             event index, accounting rules, aggregates, event processor
-    ingestion/          sources, checkpoints, parsing, classification, categorization, review queue
-    goals/              goals, budget items, contributions, allocations, savings, projections
+    ingestion/          sources, checkpoints, parsing, classification, categorization, inbox
     investments/        holdings, valuations, dividends, performance
     insights/           deterministic insight engine, salary history
     home/, profile/     summary screen, income and settings
     */presentation      screens and cubits
-  shared/widgets/       store-backed cubit, form sheet, cards, rings, bar chart
+  shared/widgets/       store-backed cubit, form sheet, cards, bar chart
   app/                  composition root, theme, navigation shell, sample data
 ```
 
@@ -49,10 +43,10 @@ commits; screens never write to the store directly.
 
 | Concept | Stored as | Purpose |
 | --- | --- | --- |
-| Financial event | `financialEventIndex` (compact), plus the derived lookups `eventAmountIndex` and `eventSourceReferences` that hold fingerprints only | Dedupe, reconciliation, correction and reversal. Never a user-facing history. |
+| Financial event | `financialEventIndex` (compact), plus the derived lookups `eventAmountIndex` and `eventSourceReferences` that hold fingerprints only | Dedupe, correction and reversal. Never a user-facing history. |
 | Financial aggregate | `financialAggregates` | Daily and monthly metrics. The only input for analytics. |
-| Goal | `goals`, `goalBudgetItems`, `goalContributions`, `goalAllocations` | Targets, funding and budgets. |
-| Savings allocation | `savingsAllocations` | Indefinite savings without target or deadline. |
+| Instrument | `accounts`, `creditCards` | The bank or issuer, last four digits, type and currency that alerts are matched to. No amount of any kind. |
+| Waiting transaction | `pendingReviews` | Spending without a certain category. Not counted. |
 | Investment | `investments`, `investmentValuations`, `investmentDividends` | Holdings, valuation history and dividend dates. |
 | Source checkpoint | `sourceCheckpoints` | Per source and account incremental sync state. |
 
@@ -60,56 +54,56 @@ There is no transaction ledger. Raw message bodies are processed in memory and d
 
 ## 4. Accounting model
 
-Every event becomes a `FinancialEventIndexEntry`. `AccountingRules.effectsOf(entry)` is a pure
-function that returns linear deltas: aggregate metrics, account balances, card liabilities, goal
-counters and statement payments. Because the effects are a function of the compact entry alone,
-a correction is `reverse(old entry)` followed by `apply(new entry)` inside one store transaction.
+Every counted event is a `FinancialEventIndexEntry`. `AccountingRules.effectsOf(entry)` is a
+pure function that returns linear deltas to the aggregate metrics, and nothing else: no event
+changes anything on an account or card. Because the effects are a function of the compact
+entry alone, a correction is `reverse(old entry)` followed by `apply(new entry)` inside one
+store transaction.
 
 Idempotency: the entry (keyed by its fingerprint) and its effects are written in the same atomic
 transaction, and an entry whose status is `applied` is never applied again.
 
-Reconciliation check: `AggregateAuditor` recomputes every daily and monthly aggregate from the
+Consistency check: `AggregateAuditor` recomputes every daily and monthly aggregate from the
 applied index entries with the same rules and reports any stored total that differs. It is
-available under Income and settings and runs in the test suite after reviews, corrections,
-dismissals and re-imports.
+available under Income and settings and runs in the test suite after categorising, corrections,
+skips and re-imports.
 
-| Event | Spending | Income | Other effect |
-| --- | --- | --- | --- |
-| Bank debit, card purchase, card fee, card interest | yes | | account balance or card liability |
-| Card refund, bank refund | offsets spending | no | reduces liability or raises balance |
-| Card bill payment | no | | bank balance down, card liability down (once per reconciliation group) |
-| Internal transfer, cash withdrawal | no | no | moves balance between own accounts or to the cash wallet |
-| Investment contribution or withdrawal | no | no | asset movement |
-| Dividend paid to bank | no | yes (investment income) | bank balance up |
-| Dividend reinvested | no | no | holding grows, no cash |
-| Goal or savings contribution | no | no | goal funding up |
-| Expense attributed to a goal | yes (once) | | goal spent up, available funding down |
-| Salary, other income | | yes | bank balance up |
+| Event | Effect on the totals |
+| --- | --- |
+| Bank debit, card purchase, card fee, card interest | spending: the total, the category (or each part of a split) and, per month, the merchant |
+| Card refund, bank refund | the same, negative |
+| Investment contribution or withdrawal | investment metrics; never spending |
+| Dividend | cash or reinvested dividend metric |
 
 Aggregates are kept per currency. Nothing is converted between currencies.
 
-## 5. Goals
+## 5. What counts
 
-* Cash net = cash contributions - cash withdrawals.
-* Available cash funding = max(0, cash net - goal spending).
-* Funding value = max(cash net, goal spending) + market value of linked investments. Spending
-  that was already paid for the goal keeps counting as progress, otherwise a goal paid for in
-  instalments could never complete.
-* Remaining target = target - funding value. Progress = funding value / target.
-* Remaining budget = target - goal spending.
-* An investment holding is linked by percentage or by units. The fractions of one holding
-  across all goals and savings allocations can never exceed 100 %.
-* Projections use `FV = P(1+r)^n + C[((1+r)^n - 1)/r]` with `r = 0` handled separately. A
-  return is only assumed when the user configured an annual assumption for the goal, and
-  projections are always labelled as such.
-* Status is derived: planning, active, on track, at risk (projected shortfall up to 15 % of
-  target), behind schedule (larger shortfall or deadline passed), completed, paused, cancelled.
+`EventClassifier` turns a parsed message into one of three dispositions.
+
+| Disposition | When | What is stored |
+| --- | --- | --- |
+| **count** | A purchase, fee, interest or refund whose category is settled by a rule, whose account or card is one of the user's, whose amount is in that instrument's currency and whose message was classified with high confidence | The index entry, applied to the aggregates, and an entry in the recent-activity cache |
+| **ask** | Any other purchase, fee, interest or refund; and an ATM withdrawal, with "Cash spending" suggested | The index entry with status `pendingReview` and a `PendingReviewItem`. Nothing is counted |
+| **skip** | A transfer to an own account, a debit that pays a card bill (it names a registered card or is worded as a card bill payment), an investment debit, a payment received on a card, salary and every other credit that is not a refund, a statement notice, and any payee the user chose to always skip | Nothing |
+
+* A user rule for a payee outranks the built-in rules: a category rule counts a debit to that
+  payee even where a built-in rule would skip it, and a skip rule drops the payee.
+* An item that asks is optional. The user gives it a category (`ReviewService.resolve`), which
+  counts it; when the parser left the interpretation open, `ReviewDecision` must also carry the
+  chosen bank/card interpretation and, when desired, the registered account or card; skips it
+  (`dismiss`, `dismissAll`, `alwaysSkip`), which marks the entry `ignored` so the message is
+  not imported again; or leaves it, which changes nothing. The chosen instrument must use the
+  amount's currency.
+* A counted item can be taken out again (`ReviewService.remove`): its effects are reversed and
+  the entry is marked `ignored`.
+* What is skipped is not remembered. Reading the same message again gives the same answer.
 
 ## 6. Checkpoint-driven ingestion
 
 ```
-load checkpoint -> fetch new content -> filter OTP / non-financial -> parse -> normalise
--> dedupe -> classify + reconcile -> persist index entry + effects (one transaction per event)
+load checkpoint -> fetch new content -> filter OTP / non-financial -> parse -> classify
+-> skip what is not spending -> dedupe -> count or queue (one transaction per event)
 -> advance checkpoint (only after every outcome is durable)
 ```
 
@@ -122,11 +116,51 @@ load checkpoint -> fetch new content -> filter OTP / non-financial -> parse -> n
 | Statement import | file fingerprint + per row fingerprint |
 
 * Duplicates are detected by source reference hash, by transaction reference hash, and across
-  sources by amount, instrument, direction and a short time window.
+  sources by amount, instrument, direction and a short time window. Only spending and refunds
+  are candidates.
 * An invalid or expired cursor triggers a bounded resync window; dedupe absorbs the overlap.
-* Malformed financial messages leave a minimal failure marker (no body) that can be retried or
-  marked unsupported.
+* A financial message that cannot be read is counted in the import summary and leaves nothing
+  behind.
 * OTP and authentication messages are dropped before parsing and nothing about them is stored.
+* Waiting items are snapshots of their classification. Because message text is never stored,
+  `ReviewService.recheckPending` asks every source to `reread` the messages since the oldest
+  waiting item and `IngestionPipeline.recheck` classifies those whose event still waits
+  again, keeping the event's fingerprint and sources. It never records a message that has no
+  event yet. An item that now counts is applied, one that is now skipped is marked `ignored`,
+  and both leave the queue. A bounded second pass catches dependent items. `AppServices.recheckReview`
+  triggers it when the SMS inbox is read at start-up, after an SMS import, on commits that
+  change accounts, cards or rules, and from **Re-check** in Review.
+
+### Message classification
+
+A message is classified in stages under `ingestion/domain/classification/`; each stage returns
+a structured result and is tested by itself. `FinancialMessageParser` turns the result into a
+`ParsedEvent`, and `EventClassifier` decides what becomes of it (§5).
+
+| Stage | Component | Result |
+| --- | --- | --- |
+| Reject | `MessageFilter` | OTPs, offers, reminders, failed, declined, cancelled and merely initiated transactions never enter the pipeline. |
+| Normalise | `MessageNormalizer` | Collapsed spaces, kept line breaks, clause boundaries, and a copy with links and payment handles blanked out. |
+| Indicators | `FinancialIndicatorExtractor`, `InstitutionMatcher` | Every amount with its role (transaction, balance, credit limit, due, reward), every account and card mention, every action, the institution (alias, signature or sender id) and the reference. |
+| Instrument | `InstrumentResolver` | The registered account or card, matched by instrument type, trailing digits and institution together. |
+| Direction | `DirectionDetector` | Debit or credit of the user's instrument, from the subject or object of each action. A credit of the other party is ignored; opposite actions on one instrument are a conflict. |
+| Nature | `TransactionNatureDetector` | Refund before bill payment before a plain credit; a bank debit towards a credit card is a bill payment. |
+| Amount | `PrimaryAmountResolver` | The transaction amount worded with the action, in the currency the message states. |
+| Date, payee | `MessageDateExtractor`, `MerchantExtractor` | The transaction date (not the value or due date; a missing year is inferred only when one year fits) and the payee without rails, references, bank names or links. |
+| Verdict | `MessageClassifier` -> `ClassificationResult` | Instrument, direction, nature, confidence (high, medium, low), evidence, issues and an alternative type. |
+
+The stages still tell balances, dues, bill payments, transfers and salary apart, although
+none of them is tracked: that is how they are kept from being read as spending. A statement
+notice is recognised before the stages run and becomes a `ParsedNotice`, which is skipped.
+
+A card that is not called a credit card counts as one only when a registered card matches or the
+message corroborates it (available limit, dues, `BLOCK CC`, a payment credited to it). Otherwise
+its spending asks. Only a high-confidence result can be counted without the user.
+
+A message whose amount is in another currency than its account or card (`CHF 27.60 spent ...`)
+is never converted and never taken as an amount in that currency. It asks until the
+user enters the amount that was actually debited or credited; a negative entry records the
+opposite direction, such as a refund instead of a purchase.
 
 ### Android notification listener limitations
 
@@ -138,10 +172,12 @@ processed event, and statement import or another source is needed to backfill ga
 
 ## 7. Data that is never stored
 
-Raw emails, SMS bodies, notification payloads, OTP values and full transaction descriptions.
-The review queue keeps only amount, merchant, date, payment source, suggestion and confidence,
-and an item is deleted as soon as it is reviewed. An optional recent-activity cache (30 items)
-exists for convenience and is never read by calculations.
+Raw emails, SMS bodies, notification payloads, OTP values and full transaction descriptions;
+anything about a message that is not spending or could not be read; and any balance, amount
+owed, credit limit or statement. A waiting item keeps only amount, merchant, date, payment
+source and the suggested category, and is deleted as soon as it is categorised or skipped. An
+optional recent-activity cache (30 items) exists for convenience and is never read by
+calculations.
 
 ## 8. Investments
 
@@ -149,38 +185,34 @@ exists for convenience and is never read by calculations.
   withdrawals, realised gains and dividends. Every change of value also writes a valuation.
 * Total return = unrealised gain + realised gain + cash dividends. Reinvested dividends enlarge
   the holding without adding contributed capital, so they are part of the return exactly once.
-* A percentage allocation is a constant share of the holding and takes its share of every
-  contribution and redemption. A unit allocation is a fixed number of units; units owned by a
-  goal can only be sold by naming that allocation.
-* A dividend reported by the bank and recorded on the holding is linked to one event, whichever
-  arrives first.
+* Holdings are maintained by hand on the holding's screen. Investment debits in bank alerts
+  are skipped (§5) and are not applied to a holding.
 
 ## 9. Insights
 
 Every insight is a pure function in `InsightRules` and carries its formula and evidence.
-Month and quarter comparisons use complete periods only.
+Month comparisons use complete periods only.
 
 | Insight | Rule |
 | --- | --- |
 | Spending change | last complete month vs the month before, at least 5 % |
-| Savings rate | (income - spending) / income, last complete quarter vs the one before |
 | Category trend | category total strictly higher in each of three months, at least 10 % overall |
 | Salary change | latest revision vs the previous one |
 | Spending vs salary | average monthly spending after vs before the revision, compared with the salary change |
-| Goal at risk | projected shortfall on the target date |
 | Investment return | value at month end - value at month start - contributions + withdrawals + cash dividends |
 | Recurring expense | merchant total within 10 % of its three-month average in every month |
 
 ## 10. Navigation
 
-Five primary destinations: Home, Review, Goals, Insights, Accounts. Accounts consolidates bank
+Four primary destinations: Home, Review, Insights, Accounts. Accounts consolidates bank
 accounts, credit cards and investments. Bank accounts and cards are drawn as cards
 (`FinancialInstrumentPreview`) in a wallet; `InstrumentSetupCubit` drives their step-by-step
 setup and editing. A full account or card number exists only inside
 `SensitiveIdentifierInput`, which validates it (`BankAccountNumber`, `CardNumber`) and hands
 on an `InstrumentIdentifier` holding the last four digits and a masked form. Salary history, sources, rules and the data-handling
-principles are opened from the app bar. Review is an inbox: reviewed items leave it, and the
-"recently processed" list below it is the capped convenience cache from section 7.
+principles are opened from the app bar. Review is an inbox of transactions without a category:
+categorised and skipped items leave it, and the "recently categorised" list below it is the
+capped convenience cache from section 7.
 
 ## 11. Git workflow
 
@@ -219,22 +251,30 @@ principles are opened from the app bar. Review is an inbox: reviewed items leave
   implement `MessageSource`; the engine, cursor handling and tests exist.
 * **Statement files.** Statements are imported by pasting CSV. A file picker needs a plugin.
 * **Message formats.** The parser covers common Indian bank, card and UPI alert formats.
-  Unknown formats become failure markers rather than guesses; new formats are added as rules
-  and `FinancialMessageParser.version` is bumped.
-* **Thresholds.** The at-risk share (15 %), matching windows (15 minutes across sources, 36
-  hours for day-only sources, 2 days for transfers, 5 days for card payments, 3 days for
-  dividends) and insight thresholds are constants that may need tuning with real data.
-* **Reversing investment events.** Corrections reverse aggregates, balances, card liabilities
-  and goal counters. Holding state (units, cost basis) is not reversed automatically.
-* **Migration.** No earlier data model existed, so there is nothing to migrate. Checkpoints
-  and failure markers record the parser version that produced them, which is the hook for
-  reprocessing when parsing rules change.
+  Unknown formats are reported as unreadable rather than guessed; new formats, institutions
+  and aliases are added as rules in the classification stages and
+  `FinancialMessageParser.version` is bumped.
+* **Thresholds.** The matching windows (15 minutes across sources, 36 hours for day-only
+  sources) and insight thresholds are constants that may need tuning with real data.
+* **Reversing investment events.** Corrections reverse aggregates. Holding state (units, cost
+  basis) is not reversed automatically.
+* **Data of earlier versions.** Nothing is migrated or deleted. Fields that are no longer
+  modelled (balances, amounts owed, limits, billing cycles, card links, goal and transfer
+  references) are ignored when a document is read and dropped when it is next written.
+  Collections that are no longer loaded (`creditCardStatements`, `processingFailures`, goals
+  and savings) stay in Firestore untouched. Events of types that no longer exist read as
+  `unknown` and have no effect; metrics under `Metrics.retiredPrefixes` are left alone by the
+  consistency check; waiting items that are not spending are dropped at the next re-check; a
+  rule that named a type instead of a category becomes a skip rule. Checkpoints record the
+  parser version that produced them, which is the hook for reprocessing when parsing rules
+  change.
 * **Data management.** There is no export, backup, restore or reset in the app (see
   REQUIREMENTS §6).
-* **Manual entries.** "Add manually" records INR only; other currencies arrive only through
+* **Manual entries.** "Add expense" records INR only; other currencies arrive only through
   imports.
-* **Currencies.** Accounts, cards, goals, pots and holdings can be created in INR, USD, EUR or
-  GBP. The parser also reads AED and SGD amounts, which then have no matching account.
+* **Currencies.** Accounts, cards and holdings can be created in INR, USD, EUR or GBP. The
+  parser reads amounts in about forty currencies; an amount in another currency than its
+  account or card is entered by the user in Review (§6).
 
 ## 13. Decision records
 
@@ -244,20 +284,20 @@ app. The product-level summary is REQUIREMENTS §3.
 | ID | Decision | Rationale | Consequence for usage |
 | --- | --- | --- | --- |
 | D-01 | No transaction ledger: events are kept as compact `FinancialEventIndexEntry` fingerprints and daily and monthly `FinancialAggregate`s (§3). | Privacy and bounded storage; every analytic needs only totals. | No list of past transactions. Charts, categories and insights are the history; only the last 30 items can be corrected. |
-| D-02 | Raw message text is processed in memory and discarded; failures keep a marker without text (§6, §7). | Messages contain personal data and OTPs. | A failed message can be retried only while the pasted text is still in memory (50 most recent pasted messages, until the app closes). |
-| D-03 | Classification, categorisation and insights are explicit rules (`FinancialMessageParser`, `Categorizer`, `EventClassifier`, `InsightRules`). | Explainable, testable, offline, no service. | Every result shows its rule. Unknown formats and payees are never guessed. |
-| D-04 | An event is applied automatically only when every rule was certain; otherwise it gets a `ReviewReason` and waits in Review without touching totals. | A silent wrong guess is worse than a question. | Investment debits, unknown payees, unclear transfers, possible card payments and events on unlinked instruments always need one decision. Confidence is shown but does not gate application. |
-| D-05 | `AccountingRules.effectsOf` is the single source of truth for what counts as spending and income (§4). | Avoid double counting across cards, transfers and investments. | Card bills, own transfers, cash withdrawals, investments and goal contributions never count as spending; refunds offset spending. |
-| D-06 | Instruments are matched by last 4 digits from the message, never inferred from the bank name. | The instrument is a fact of the source. | Accounts and cards must exist with correct last 4 digits before importing; two instruments with the same digits are ambiguous. |
-| D-07 | User decisions can become user rules that outrank built-in rules. | Review work shrinks over time. | Rules are listed and deletable in Income and settings; deleting a rule does not reprocess past events. |
+| D-02 | Raw message text is processed in memory and discarded; a message that cannot be read leaves nothing behind (§6, §7). | Messages contain personal data and OTPs. | An unreadable message has to be pasted or imported again to retry. |
+| D-03 | Classification, categorisation and insights are explicit rules (`FinancialMessageParser`, `Categorizer`, `EventClassifier`, `InsightRules`). | Explainable, testable, offline, no service. | Every result comes from a rule. Unknown formats and payees are never guessed. |
+| D-04 | Spending is counted without the user only when every rule was certain (§5); otherwise it waits in Review, uncounted, for as long as the user likes. | The app tracks spending by category and is not a ledger that must balance, so nothing has to be accounted for; and a silent wrong guess is worse than a question. | Unknown payees, spending on instruments that were not added, cards of unknown kind, foreign-currency amounts, withdrawn cash and unclear messages wait for a category. Leaving or skipping them is always possible. |
+| D-05 | `AccountingRules.effectsOf` is the single source of truth for what counts as spending (§4), and `EventClassifier` for what is not spending and is dropped (§5). | Avoid double counting across cards, transfers and investments. | Card bills, own transfers, investment debits and money received are never counted and never asked about; refunds offset spending; withdrawn cash counts only when the user says so. |
+| D-06 | Instruments are matched by instrument type and trailing digits from the message; an institution the message names must not contradict the registered one, and is required when fewer than four digits or none are shown. The digits alone never decide. | The instrument is a fact of the source. | Spending on an account or card that was added with correct last 4 digits is categorised by rule; two instruments with the same digits are told apart by their bank; spending on any other instrument waits in Review. |
+| D-07 | User decisions can become user rules that outrank built-in rules: a category for a payee, or that a payee is always skipped. | Less work over time. | Rules are listed and deletable in Income and settings; deleting a rule does not reprocess past events. |
 | D-08 | Cloud Firestore (project `sparemint-57320`) with Firebase Auth (e-mail and password, Google); each user's data lives under `users/{uid}` and security rules allow only that user, once their e-mail is verified (§14). | Durable storage with offline support on Android, Windows and web, and the same data on every device the user signs in on. Verification proves the user owns the address before it holds data or receives a merged Google sign-in. | Google sign-in is unavailable on Windows. A new password account opens only after its e-mail link is followed. Losing access to every sign-in method loses access to the data. |
-| D-09 | Money is integer minor units per currency; aggregates are per currency; no conversion. | Exact arithmetic, no rate service. | Totals in different currencies are shown separately. Currency of an account, card, goal or holding is fixed at creation. |
+| D-09 | Money is integer minor units per currency; aggregates are per currency; no conversion. | Exact arithmetic, no rate service. | Totals in different currencies are shown separately. A card purchase abroad is recorded with the amount the user enters from the statement, not with a converted one. Currency of an account, card or holding is fixed at creation. |
 | D-10 | The reporting calendar uses the device's UTC offset captured at start-up (`AppServices.localOffset`). | One consistent calendar for aggregates and message times. | After a time-zone or daylight-saving change, restart the app. Events already recorded keep their day. |
 | D-11 | Comparisons use complete periods only. | A running month compared with a full one gives false alarms. | Month-over-month insights appear only after a month ends. |
-| D-12 | Projections assume a return only when the user set one per goal. | No hidden optimism. | Without an assumption, projections are contributions only. |
 | D-13 | Salary history is append-only. | A permanent record makes revision comparisons trustworthy. | Mistakes are corrected by adding a new revision. |
-| D-14 | Corrections are `reverse(old)` + `apply(new)` of the compact entry in one transaction; investment holding state is not reverted. | Exact without a ledger. | Category changes and "cash was spent" are offered for recent items; investment mistakes are fixed on the holding itself. |
-| D-15 | Every source has a checkpoint advanced only after all outcomes are durable; every message and statement row has a fingerprint. | Imports must be idempotent and resumable. | Re-pasting or re-importing is always safe; ignored items stay ignored. |
+| D-14 | Corrections are `reverse(old)` + `apply(new)` of the compact entry in one transaction; investment holding state is not reverted. | Exact without a ledger. | Category changes, splits, refund links and "Do not count this" are offered for recent items; investment mistakes are fixed on the holding itself. |
+| D-15 | Every source has a checkpoint advanced only after all outcomes are durable; every message and statement row has a fingerprint. | Imports must be idempotent and resumable. | Re-pasting or re-importing is always safe; skipped items stay skipped. |
+| D-16 | Accounts and cards carry no amounts, and no event has an effect on them. Balances, amounts owed, credit limits, billing cycles, statements, bill-payment and transfer reconciliation, income totals, goals and savings pots were removed. | Tracking expenses by category needs none of them, and keeping them right required every transaction to be accounted for. | Setting up an account or card asks only for the bank or issuer, the number and the type. Nothing shows what an account holds or what a card owes. |
 
 ## 14. Runtime, storage and time
 
@@ -292,8 +332,8 @@ app. The product-level summary is REQUIREMENTS §3.
 
 ### Time
 
-* Instants are stored in UTC. Day, month, quarter and year keys (`yyyy-MM-dd`, `yyyy-MM`,
-  `yyyy-Qn`, `yyyy`) are computed with the reporting offset captured at start-up.
+* Instants are stored in UTC. Day, month and year keys (`yyyy-MM-dd`, `yyyy-MM`, `yyyy`) are
+  computed with the reporting offset captured at start-up.
 * Message dates are read day-first. A date without a time is noon local time, or the receipt
   time when it is the same day. Dates more than one day ahead of, or more than 400 days
   before, the receipt time are replaced by the receipt time. Statement rows are not subject
@@ -303,13 +343,12 @@ app. The product-level summary is REQUIREMENTS §3.
 
 | Constant | Value | Where |
 | --- | --- | --- |
-| Recently processed list | 30 items | `RecentActivity.capacity` |
-| Pasted messages kept in memory for Retry | 50 | `PushMessageSource._retryCacheSize` |
+| Recently categorised list | 30 items | `RecentActivity.capacity` |
+| Pasted messages kept in memory for the re-check | 50 | `PushMessageSource._rereadCacheSize` |
 | Statement files remembered per account | 24 fingerprints (rows are deduplicated regardless) | `StatementImportSource._rememberedFiles` |
 | Resync window after an invalid cursor | 30 days | `MessageSource.resyncWindow` |
-| Cross-source / date-only / transfer / card payment / dividend windows | 15 min / 36 h / 2 d / 5 d / 3 d | `IngestionPipeline`, `EventClassifier`, `FinancialEventProcessor` |
-| Card payment counts towards a statement | statement date - 1 day to due date + 10 days | `EventClassifier.statementGrace` |
-| Goal at-risk share | 15 % of target | `GoalStatusEvaluator.atRiskShortfallShare` |
+| Cross-source / date-only windows | 15 min / 36 h | `IngestionPipeline` |
+| How far before the oldest waiting item the re-check reads | 2 days | `ReviewService.recheckLeeway` |
 | Chart ranges | 14 days, 6 months, 5 years | `InsightsService` |
 | Navigation rail | width >= 840 px | `app.dart` |
 | Default currency | INR | `Money.defaultCurrency` |
