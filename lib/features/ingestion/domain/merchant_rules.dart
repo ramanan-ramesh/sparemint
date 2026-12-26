@@ -1,5 +1,4 @@
 import '../../../core/json.dart';
-import '../../events/domain/financial_event_type.dart';
 
 /// A merchant the app has seen. Only the display name and its category are
 /// kept, so that merchant aggregates can be shown by name.
@@ -69,8 +68,9 @@ enum RuleKind {
   account,
 }
 
-/// A user-defined rule, usually created by correcting a review item. Rules
-/// may set the category and, for generic debits and credits, the event type.
+/// A user-defined rule, usually created by categorising or skipping an item
+/// in the inbox. A rule either names the category of a payee or says that
+/// the payee is never counted.
 class CategoryRule {
   const CategoryRule({
     required this.id,
@@ -80,7 +80,7 @@ class CategoryRule {
     this.accountId,
     this.creditCardId,
     this.categoryId,
-    this.eventType,
+    this.skip = false,
   });
 
   factory CategoryRule.fromJson(Json json) => CategoryRule(
@@ -90,13 +90,11 @@ class CategoryRule {
     accountId: json['accountId'] as String?,
     creditCardId: json['creditCardId'] as String?,
     categoryId: json['categoryId'] as String?,
-    eventType: json['eventType'] == null
-        ? null
-        : enumFromJson(
-            FinancialEventType.values,
-            json['eventType'],
-            FinancialEventType.unknown,
-          ),
+    // Earlier versions remembered a type such as a transfer or a card
+    // payment instead of a category. Such a payee is not spending.
+    skip:
+        json['skip'] as bool? ??
+        (json['categoryId'] == null && json['eventType'] != null),
     createdAt: dateFromJson(json['createdAt'])!,
   );
 
@@ -106,12 +104,14 @@ class CategoryRule {
   /// Merchant key for [RuleKind.merchant], upper-case text for
   /// [RuleKind.pattern], unused for [RuleKind.account].
   final String pattern;
-  final String? accountId;
 
-  /// Instrument of an account rule, or the card a payment rule settles.
+  /// Instrument of an account rule.
+  final String? accountId;
   final String? creditCardId;
   final String? categoryId;
-  final FinancialEventType? eventType;
+
+  /// The payee is never counted and never asked about.
+  final bool skip;
   final DateTime createdAt;
 
   static String idForMerchantKey(String key) =>
@@ -130,7 +130,7 @@ class CategoryRule {
     'accountId': accountId,
     'creditCardId': creditCardId,
     'categoryId': categoryId,
-    'eventType': eventType?.name,
+    'skip': skip,
     'createdAt': dateToJson(createdAt),
   };
 }

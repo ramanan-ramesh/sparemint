@@ -64,9 +64,9 @@ class FirebaseAuthService implements AuthService {
   /// its old value after a reload reports the address as verified. Refreshes
   /// the token once per user before that user is published as verified, so
   /// the session and profile never hit the rules with a stale token.
-  Future<void> _ensureFreshToken(User? user) {
-    if (user == null || !user.emailVerified) return Future.value();
-    return _tokenChecks[user.uid] ??= () async {
+  Future<void> _ensureFreshToken(User? user) async {
+    if (user == null || !user.emailVerified) return;
+    await (_tokenChecks[user.uid] ??= () async {
       try {
         final token = await user.getIdTokenResult();
         if (token.claims?['email_verified'] != true) {
@@ -74,9 +74,9 @@ class FirebaseAuthService implements AuthService {
         }
       } on FirebaseAuthException {
         // Offline: Firestore refreshes the token itself once it reconnects.
-        _tokenChecks.remove(user.uid);
+        unawaited(_tokenChecks.remove(user.uid));
       }
-    }();
+    }());
   }
 
   Future<void> dispose() async {

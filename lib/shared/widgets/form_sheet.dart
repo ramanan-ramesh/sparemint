@@ -44,10 +44,18 @@ class AmountSpec extends FieldSpec {
     this.required = true,
     this.allowZero = false,
     this.showSymbol = true,
+    this.allowNegative = false,
+    this.helper,
     super.visibleWhen,
   });
 
   final String currency;
+
+  /// Accepts a leading `-`. The value is then negative.
+  final bool allowNegative;
+
+  /// Shown under the field.
+  final String? helper;
 
   /// Off when the form lets the user pick the currency itself.
   final bool showSymbol;
@@ -151,14 +159,21 @@ class CustomSpec<T> extends FieldSpec {
   String? validate(Object? value) => validator?.call(value as T);
 }
 
+/// Key under which [showFormSheet] reports that the user chose the
+/// alternative action instead of submitting the form.
+const String formSheetAlternative = '#alternative';
+
 /// Shows a bottom-sheet form and returns its values, or null when the user
-/// closed it without submitting.
+/// closed it without submitting. With [alternativeLabel] the sheet offers a
+/// second action below the submit button; choosing it returns a map that
+/// holds only [formSheetAlternative].
 Future<Map<String, Object?>?> showFormSheet(
   BuildContext context, {
   required String title,
   required List<FieldSpec> fields,
   String submitLabel = 'Save',
   String? description,
+  String? alternativeLabel,
 }) => showModalBottomSheet<Map<String, Object?>>(
   context: context,
   isScrollControlled: true,
@@ -171,6 +186,7 @@ Future<Map<String, Object?>?> showFormSheet(
     fields: fields,
     submitLabel: submitLabel,
     description: description,
+    alternativeLabel: alternativeLabel,
   ),
 );
 
@@ -180,12 +196,14 @@ class _FormSheet extends StatefulWidget {
     required this.fields,
     required this.submitLabel,
     this.description,
+    this.alternativeLabel,
   });
 
   final String title;
   final List<FieldSpec> fields;
   final String submitLabel;
   final String? description;
+  final String? alternativeLabel;
 
   @override
   State<_FormSheet> createState() => _FormSheetState();
@@ -304,6 +322,13 @@ class _FormSheetState extends State<_FormSheet> {
                   ),
               const SizedBox(height: 4),
               FilledButton(onPressed: _submit, child: Text(widget.submitLabel)),
+              if (widget.alternativeLabel != null)
+                TextButton(
+                  onPressed: () => Navigator.of(
+                    context,
+                  ).pop(const <String, Object?>{formSheetAlternative: true}),
+                  child: Text(widget.alternativeLabel!),
+                ),
             ],
           ),
         ),
@@ -329,30 +354,48 @@ class _FormSheetState extends State<_FormSheet> {
           onChanged: (value) => _values[field.key] = value,
         );
       case AmountSpec():
+        // A signed amount is read exactly, so that `-` and too many
+        // decimals are rejected instead of being dropped or rounded.
+        int? parse(String text) => field.allowNegative
+            ? Money.tryParseMinorExact(
+                text,
+                currency: field.currency,
+                allowNegative: true,
+              )
+            : Money.tryParseMinor(text, currency: field.currency);
         return TextFormField(
           controller: _controllers[field.key],
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          keyboardType: TextInputType.numberWithOptions(
+            decimal: true,
+            signed: field.allowNegative,
+          ),
           inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+            FilteringTextInputFormatter.allow(
+              RegExp(field.allowNegative ? r'[0-9.,\-]' : r'[0-9.,]'),
+            ),
           ],
           decoration: InputDecoration(
             labelText: field.label,
             prefixText: field.showSymbol ? Money.symbol(field.currency) : null,
+            helperText: field.helper,
+            helperMaxLines: 4,
           ),
           validator: (value) {
             final text = value?.trim() ?? '';
             if (text.isEmpty) return field.required ? 'Required' : null;
-            final minor = Money.tryParseMinor(text, currency: field.currency);
+            final minor = parse(text);
             if (minor == null) return 'Enter a valid amount';
-            if (minor < 0 || (minor == 0 && !field.allowZero)) {
+            if (minor == 0 && !field.allowZero) {
+              return field.allowNegative
+                  ? 'Enter an amount other than zero'
+                  : 'Enter an amount above zero';
+            }
+            if (minor < 0 && !field.allowNegative) {
               return 'Enter an amount above zero';
             }
             return null;
           },
-          onChanged: (value) => _values[field.key] = Money.tryParseMinor(
-            value,
-            currency: field.currency,
-          ),
+          onChanged: (value) => _values[field.key] = parse(value.trim()),
         );
       case NumberSpec():
         return TextFormField(

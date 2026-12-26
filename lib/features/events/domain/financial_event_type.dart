@@ -1,22 +1,16 @@
 enum FinancialEventType {
-  bankDebit('Bank debit'),
-  bankCredit('Bank credit'),
+  bankDebit('Spending'),
   creditCardPurchase('Card purchase'),
   creditCardRefund('Card refund'),
-  creditCardBillPayment('Card bill payment'),
   creditCardFee('Card fee'),
   creditCardInterest('Card interest'),
-  internalTransfer('Own-account transfer'),
+  bankRefund('Refund'),
   investmentContribution('Investment contribution'),
   investmentWithdrawal('Investment withdrawal'),
   dividend('Dividend'),
-  investmentReturn('Investment return'),
-  cashWithdrawal('Cash withdrawal'),
-  salary('Salary'),
-  otherIncome('Other income'),
-  bankRefund('Refund to bank'),
-  goalContribution('Savings contribution'),
-  goalWithdrawal('Savings withdrawal'),
+
+  /// Also stands in for types of earlier versions that are no longer
+  /// tracked, such as transfers, income, card bill payments and savings.
   unknown('Unknown');
 
   const FinancialEventType(this.label);
@@ -30,30 +24,33 @@ enum FinancialEventType {
       this == creditCardFee ||
       this == creditCardInterest;
 
-  /// Refunds offset spending; they are never income.
+  /// Refunds offset spending in their category.
   bool get isRefund => this == creditCardRefund || this == bankRefund;
 
   bool get usesCategory => isSpending || isRefund;
 
-  bool get isIncome =>
-      this == salary || this == otherIncome || this == bankCredit;
+  bool get isOnCard =>
+      this == creditCardPurchase ||
+      this == creditCardRefund ||
+      this == creditCardFee ||
+      this == creditCardInterest;
 
-  bool get isInvestment =>
-      this == investmentContribution ||
-      this == investmentWithdrawal ||
-      this == dividend ||
-      this == investmentReturn;
+  /// The type a negative amount turns this one into: a negative purchase is
+  /// a refund and a negative refund is spending. Null for types that have
+  /// no opposite.
+  FinancialEventType? get opposite => switch (this) {
+    creditCardPurchase => creditCardRefund,
+    creditCardRefund => creditCardPurchase,
+    bankDebit => bankRefund,
+    bankRefund => bankDebit,
+    _ => null,
+  };
 
   EventDirection get defaultDirection => switch (this) {
-    bankCredit ||
     creditCardRefund ||
-    investmentWithdrawal ||
-    dividend ||
-    investmentReturn ||
-    salary ||
-    otherIncome ||
     bankRefund ||
-    goalWithdrawal => EventDirection.inflow,
+    investmentWithdrawal ||
+    dividend => EventDirection.inflow,
     _ => EventDirection.outflow,
   };
 }
@@ -61,15 +58,15 @@ enum FinancialEventType {
 enum EventDirection { outflow, inflow }
 
 enum ProcessingStatus {
-  /// Known to the index for dedupe, waiting for the user in the review queue.
+  /// Known to the index for dedupe, waiting for the user to categorise it.
   pendingReview,
 
-  /// Financial effects are part of balances and aggregates.
+  /// Counted: its effects are part of the aggregates.
   applied,
 
   /// Effects were applied and later taken back.
   reversed,
 
-  /// Dismissed or merged into another event; kept only for dedupe.
+  /// Skipped or merged into another event; kept only for dedupe.
   ignored,
 }

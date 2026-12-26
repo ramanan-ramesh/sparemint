@@ -81,7 +81,6 @@ void main() {
     final resumed = await afterRestart.sync.sync(source);
     expect(resumed.applied, 1);
     expect((await afterRestart.month()).expense, 80000);
-    expect(await afterRestart.outstanding(), 80000);
   });
 
   test('a failure in the middle of a sync never double counts', () async {
@@ -111,7 +110,6 @@ void main() {
     expect(checkpoint.cursorValue, '3');
     expect(checkpoint.lastError, isNull);
     expect((await h.month()).expense, 100000);
-    expect(await h.outstanding(), 100000);
   });
 
   test(
@@ -272,7 +270,6 @@ void main() {
       expect(second.count(IngestionOutcome.mergedAcrossSources), 1);
 
       expect((await h.month()).expense, 50000);
-      expect(await h.outstanding(), 50000);
       final entry = (await h.indexEntries()).single;
       expect(entry.sourceIds, ['sms', 'gmail']);
       expect(entry.sourceReferenceHashes, hasLength(2));
@@ -294,7 +291,6 @@ void main() {
       final second = await h.sync.sync(mail);
       expect(second.count(IngestionOutcome.mergedAcrossSources), 1);
       expect((await h.month()).expense, 25000);
-      expect(await h.balance('bank'), 10000000 - 25000);
     });
 
     test('two equal purchases from one source stay two events', () async {

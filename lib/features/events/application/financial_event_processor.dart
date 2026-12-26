@@ -1,7 +1,6 @@
 import '../../../core/json.dart';
 import '../../../core/storage/collections.dart';
 import '../../../core/storage/document_store.dart';
-import '../../goals/domain/goal_funding_records.dart';
 import '../data/aggregate_repository.dart';
 import '../domain/accounting_rules.dart';
 import '../domain/financial_event_index_entry.dart';
@@ -18,10 +17,6 @@ class FinancialEventProcessor {
     this._aggregates, {
     this.rules = const AccountingRules(),
   });
-
-  /// A bank debit and the issuer's payment confirmation are treated as one
-  /// settlement when they are at most this far apart.
-  static const Duration cardPaymentMatchWindow = Duration(days: 5);
 
   final Collections _collections;
   final AggregateRepository _aggregates;
@@ -41,7 +36,7 @@ class FinancialEventProcessor {
   }
 
   /// Writes [entry] and keeps the lookup tables in step, so that duplicate
-  /// and reconciliation checks never have to scan the whole index.
+  /// checks never have to scan the whole index.
   Future<void> put(StoreTransaction tx, FinancialEventIndexEntry entry) async {
     tx.set(
       _collections.financialEventIndex,
@@ -79,7 +74,7 @@ class FinancialEventProcessor {
   }
 
   /// Every indexed event of exactly this amount: the candidates for
-  /// duplicate detection and reconciliation.
+  /// duplicate detection.
   Future<List<FinancialEventIndexEntry>> sameAmount(
     StoreReader reader,
     String currency,
@@ -110,13 +105,10 @@ class FinancialEventProcessor {
     final existing = await find(tx, entry.eventFingerprint);
     if (existing != null && existing.isApplied) return existing;
 
-    var prepared = entry.copyWith(
+    final prepared = entry.copyWith(
       processingStatus: ProcessingStatus.applied,
       appliedAggregatePeriod: rules.aggregateDayFor(entry.occurredAt),
     );
-    if (prepared.eventType == FinancialEventType.creditCardBillPayment) {
-      prepared = await _reconcileCardPayment(tx, prepared);
-    }
     await _write(tx, prepared, 1);
     await put(tx, prepared);
     return prepared;
@@ -131,18 +123,10 @@ class FinancialEventProcessor {
   }) async {
     final existing = await find(tx, fingerprint);
     if (existing == null) return null;
-    if (existing.isApplied) {
-      await _write(tx, existing, -1);
-      if (existing.eventType == FinancialEventType.creditCardBillPayment) {
-        await _promotePaymentPartner(tx, existing);
-      }
-    }
+    if (existing.isApplied) await _write(tx, existing, -1);
     final updated = existing.copyWith(
       processingStatus: status,
       appliedAggregatePeriod: null,
-      statementId: null,
-      reconciliationGroupId: null,
-      appliesToLiability: true,
     );
     await put(tx, updated);
     return updated;
@@ -166,175 +150,17 @@ class FinancialEventProcessor {
     StoreTransaction tx,
     FinancialEventIndexEntry entry,
     int sign,
-  ) async {
+  ) {
     final effects = rules.effectsOf(entry);
     Map<String, int> signed(Map<String, int> values) => {
       for (final value in values.entries) value.key: value.value * sign,
     };
-    await _aggregates.applyDeltas(
+    return _aggregates.applyDeltas(
       tx,
       dayKey: entry.appliedAggregatePeriod!,
       currency: entry.currency,
       metrics: signed(effects.metrics),
       monthlyMetrics: signed(effects.monthlyMetrics),
     );
-    for (final counter in effects.counters) {
-      final collection = _collectionOf(counter.target);
-      final Json? document = await tx.get(collection, counter.documentId);
-      if (document == null) continue;
-      document[counter.field] =
-          (document[counter.field] as int? ?? 0) + counter.delta * sign;
-      tx.set(collection, counter.documentId, document);
-    }
-    final record = _contributionRecordOf(entry);
-    if (record != null) {
-      if (sign > 0) {
-        tx.set(_collections.goalContributions, record.id, record.toJson());
-      } else {
-        tx.delete(_collections.goalContributions, record.id);
-      }
-    }
-  }
-
-  /// Savings movements leave a funding-history record on their goal or
-  /// savings allocation for as long as the event is applied.
-  GoalContribution? _contributionRecordOf(FinancialEventIndexEntry entry) {
-    final owner = entry.goalId != null
-        ? FundingOwner.goal(entry.goalId!)
-        : entry.savingsAllocationId != null
-        ? FundingOwner.savings(entry.savingsAllocationId!)
-        : null;
-    final kind = switch (entry.eventType) {
-      FinancialEventType.goalContribution =>
-        GoalContributionKind.cashContribution,
-      FinancialEventType.goalWithdrawal => GoalContributionKind.cashWithdrawal,
-      FinancialEventType.investmentContribution =>
-        GoalContributionKind.investmentContribution,
-      FinancialEventType.investmentWithdrawal =>
-        GoalContributionKind.investmentWithdrawal,
-      _ => null,
-    };
-    if (owner == null || kind == null) return null;
-    return GoalContribution(
-      id: GoalContribution.idForEvent(entry.eventFingerprint),
-      owner: owner,
-      kind: kind,
-      amountMinor: entry.amountMinor,
-      currency: entry.currency,
-      occurredAt: entry.occurredAt,
-      holdingId: entry.investmentId,
-    );
-  }
-
-  String _collectionOf(CounterTarget target) => switch (target) {
-    CounterTarget.account => _collections.accounts,
-    CounterTarget.creditCard => _collections.creditCards,
-    CounterTarget.statement => _collections.creditCardStatements,
-    CounterTarget.goal => _collections.goals,
-    CounterTarget.goalBudgetItem => _collections.goalBudgetItems,
-    CounterTarget.savingsAllocation => _collections.savingsAllocations,
-  };
-
-  /// A payment can be reported twice: by the bank (debit) and by the issuer
-  /// (payment received). The second leg joins the first leg's group and
-  /// leaves the liability alone. A first leg settles the oldest unpaid
-  /// statement of the card.
-  Future<FinancialEventIndexEntry> _reconcileCardPayment(
-    StoreTransaction tx,
-    FinancialEventIndexEntry entry,
-  ) async {
-    if (entry.creditCardId == null) return entry;
-    final partner = await _findPaymentPartner(tx, entry);
-    if (partner != null) {
-      final groupId = 'grp-${partner.eventFingerprint}';
-      await put(tx, partner.copyWith(reconciliationGroupId: groupId));
-      return entry.copyWith(
-        reconciliationGroupId: groupId,
-        appliesToLiability: false,
-        statementId: null,
-      );
-    }
-    if (entry.statementId != null) return entry;
-    final statements = await tx.list(
-      _collections.creditCardStatements,
-      where: (document) =>
-          document['creditCardId'] == entry.creditCardId &&
-          (document['paidMinor'] as int? ?? 0) <
-              (document['totalDueMinor'] as int),
-    );
-    final eligible =
-        statements
-            .where(
-              (document) => !dateFromJson(
-                document['statementDate'],
-              )!.isAfter(entry.occurredAt.add(const Duration(days: 1))),
-            )
-            .toList()
-          ..sort(
-            (a, b) => (a['statementDate'] as String).compareTo(
-              b['statementDate'] as String,
-            ),
-          );
-    return eligible.isEmpty
-        ? entry
-        : entry.copyWith(statementId: eligible.first['id'] as String);
-  }
-
-  Future<FinancialEventIndexEntry?> _findPaymentPartner(
-    StoreTransaction tx,
-    FinancialEventIndexEntry entry,
-  ) async {
-    final candidates = (await sameAmount(tx, entry.currency, entry.amountMinor))
-        .where(
-          (candidate) =>
-              candidate.eventFingerprint != entry.eventFingerprint &&
-              candidate.eventType == FinancialEventType.creditCardBillPayment &&
-              candidate.isApplied &&
-              candidate.creditCardId == entry.creditCardId &&
-              candidate.reconciliationGroupId == null &&
-              (candidate.accountId == null) != (entry.accountId == null),
-        );
-    FinancialEventIndexEntry? best;
-    Duration? bestGap;
-    for (final candidate in candidates) {
-      final gap = candidate.occurredAt.difference(entry.occurredAt).abs();
-      if (gap > cardPaymentMatchWindow) continue;
-      if (bestGap == null || gap < bestGap) {
-        best = candidate;
-        bestGap = gap;
-      }
-    }
-    return best;
-  }
-
-  /// When the leg that reduced the liability is reversed, the remaining leg
-  /// of the group takes over so the settlement is still counted once.
-  Future<void> _promotePaymentPartner(
-    StoreTransaction tx,
-    FinancialEventIndexEntry reversed,
-  ) async {
-    final groupId = reversed.reconciliationGroupId;
-    if (groupId == null) return;
-    final partners =
-        (await sameAmount(tx, reversed.currency, reversed.amountMinor)).where(
-          (candidate) =>
-              candidate.reconciliationGroupId == groupId &&
-              candidate.eventFingerprint != reversed.eventFingerprint,
-        );
-    for (final partner in partners) {
-      if (!partner.isApplied) continue;
-      if (partner.appliesToLiability) {
-        await put(tx, partner.copyWith(reconciliationGroupId: null));
-        continue;
-      }
-      await _write(tx, partner, -1);
-      final promoted = partner.copyWith(
-        reconciliationGroupId: null,
-        appliesToLiability: true,
-        statementId: reversed.statementId,
-      );
-      await _write(tx, promoted, 1);
-      await put(tx, promoted);
-    }
   }
 }

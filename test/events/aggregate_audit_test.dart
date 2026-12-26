@@ -4,9 +4,7 @@ import 'package:sparemint/app/sample_data.dart';
 import 'package:sparemint/core/clock.dart';
 import 'package:sparemint/core/storage/document_store.dart';
 import 'package:sparemint/features/events/domain/financial_aggregate.dart';
-import 'package:sparemint/features/events/domain/financial_event_type.dart';
 import 'package:sparemint/features/ingestion/application/review_service.dart';
-import 'package:sparemint/features/ingestion/domain/review_models.dart';
 
 import '../support/test_store.dart';
 
@@ -24,14 +22,34 @@ void main() {
     await SampleData.load(services);
   });
 
+  Future<void> addToAggregate(String id, String metric, int delta) =>
+      store.runTransaction((tx) async {
+        final document = (await tx.get(
+          services.collections.financialAggregates,
+          id,
+        ))!;
+        final metrics = Map<String, dynamic>.from(document['metrics'] as Map);
+        metrics[metric] = (metrics[metric] as int? ?? 0) + delta;
+        tx.set(services.collections.financialAggregates, id, {
+          ...document,
+          'metrics': metrics,
+        });
+      });
+
+  final november = FinancialAggregate.idFor(
+    AggregateGranularity.month,
+    '2026-11',
+    'INR',
+  );
+
   test('aggregates equal what the event index adds up to', () async {
     final report = await services.auditor.verify();
     expect(report.mismatches, isEmpty);
-    expect(report.eventsChecked, greaterThan(60));
+    expect(report.eventsChecked, greaterThan(40));
   });
 
   test(
-    'reviews, corrections, dismissals and re-imports keep them equal',
+    'categorising, skipping, corrections and re-imports keep them equal',
     () async {
       final inbox = await services.review.inbox();
       final pending = {
@@ -40,42 +58,19 @@ void main() {
 
       await services.review.resolve(
         pending['Green Leaf Organics']!.id,
-        const ReviewDecision(
-          eventType: FinancialEventType.creditCardPurchase,
-          categoryId: 'groceries',
-          rememberRule: true,
-        ),
+        const ReviewDecision(categoryId: 'groceries', rememberRule: true),
       );
       await services.review.dismiss(pending['Priya S']!.id);
       await services.review.resolve(
-        pending['Someone']!.id,
-        const ReviewDecision(eventType: FinancialEventType.otherIncome),
-      );
-      final sip = inbox.pending.firstWhere(
-        (item) =>
-            item.suggestedType == FinancialEventType.investmentContribution,
-      );
-      final fund = (await services.investmentRepository.holdings()).first;
-      await services.review.resolve(
-        sip.id,
-        ReviewDecision(
-          eventType: FinancialEventType.investmentContribution,
-          investmentId: fund.id,
-        ),
+        pending['Cash withdrawal']!.id,
+        const ReviewDecision(categoryId: 'cash'),
       );
 
       final recent = (await services.review.inbox()).recent;
       final swiggy = recent.firstWhere((item) => item.title == 'Swiggy');
       await services.review.recategorize(swiggy.id, 'groceries');
-
-      final withdrawal = (await store.list(
-        services.collections.financialEventIndex,
-        where: (document) =>
-            document['eventType'] == FinancialEventType.cashWithdrawal.name,
-      )).single;
-      await services.review.countCashWithdrawalAsSpending(
-        withdrawal['id'] as String,
-      );
+      final uber = recent.firstWhere((item) => item.title == 'Uber');
+      await services.review.remove(uber.id);
 
       // Pasting an alert that was already imported must change nothing.
       services.pasteSource.addText(
@@ -91,42 +86,25 @@ void main() {
   );
 
   test('a tampered total is reported with its metric', () async {
-    final id = FinancialAggregate.idFor(
-      AggregateGranularity.month,
-      '2026-11',
-      'INR',
-    );
-    await store.runTransaction((tx) async {
-      final document = (await tx.get(
-        services.collections.financialAggregates,
-        id,
-      ))!;
-      final metrics = Map<String, dynamic>.from(document['metrics'] as Map);
-      metrics[Metrics.expenseTotal] =
-          (metrics[Metrics.expenseTotal] as int) + 1;
-      tx.set(services.collections.financialAggregates, id, {
-        ...document,
-        'metrics': metrics,
-      });
-    });
+    await addToAggregate(november, Metrics.expenseTotal, 1);
 
     final report = await services.auditor.verify();
     expect(report.isConsistent, isFalse);
     final mismatch = report.mismatches.single;
-    expect(mismatch.aggregateId, id);
+    expect(mismatch.aggregateId, november);
     expect(mismatch.metric, Metrics.expenseTotal);
     expect(mismatch.storedMinor - mismatch.expectedMinor, 1);
   });
 
-  test('the inbox is ordered by the specified priority', () async {
-    final reasons = (await services.review.inbox()).pending
-        .map((item) => item.reason)
-        .toList();
-    expect(reasons, [
-      ReviewReason.newEvent,
-      ReviewReason.newEvent,
-      ReviewReason.needsCategory,
-      ReviewReason.needsCategory,
-    ]);
+  test('totals that earlier versions kept are left alone', () async {
+    for (final metric in [
+      'income.total',
+      'cashflow.out',
+      'card.payment.total',
+      'goal.contribution.total',
+    ]) {
+      await addToAggregate(november, metric, 500000);
+    }
+    expect((await services.auditor.verify()).isConsistent, isTrue);
   });
 }

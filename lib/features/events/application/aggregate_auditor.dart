@@ -33,21 +33,15 @@ class AuditReport {
   bool get isConsistent => mismatches.isEmpty;
 }
 
-/// Reconciliation check: recomputes every daily and monthly aggregate from
-/// the applied entries of the event index with the same accounting rules
-/// and compares the result with what is stored. A difference means an
-/// effect was applied twice, lost, or not reversed.
+/// Consistency check: recomputes every daily and monthly aggregate from the
+/// applied entries of the event index with the same accounting rules and
+/// compares the result with what is stored. A difference means an effect was
+/// applied twice, lost, or not reversed.
 class AggregateAuditor {
   AggregateAuditor(this._store, this._collections, this._rules);
 
-  /// Goal-linked investment movements add their goal's share to these
-  /// metrics. That share comes from the allocation, not from the event, so
-  /// these metrics cannot be recomputed from the index alone.
-  static const List<String> _allocationDrivenPrefixes = [
-    'goal.contribution.',
-    'goal.withdrawal.',
-    'savings.',
-  ];
+  static bool _isChecked(String metric) =>
+      !Metrics.retiredPrefixes.any(metric.startsWith);
 
   final DocumentStore _store;
   final Collections _collections;
@@ -99,7 +93,7 @@ class AggregateAuditor {
       final keys = {...expectedMetrics.keys, ...storedMetrics.keys}.toList()
         ..sort();
       for (final key in keys) {
-        if (_allocationDrivenPrefixes.any(key.startsWith)) continue;
+        if (!_isChecked(key)) continue;
         final expectedValue = expectedMetrics[key] ?? 0;
         final storedValue = storedMetrics[key] ?? 0;
         if (expectedValue != storedValue) {

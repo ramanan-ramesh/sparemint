@@ -7,12 +7,10 @@ import '../../../shared/widgets/components.dart';
 import '../../../shared/widgets/form_sheet.dart';
 import '../../../shared/widgets/store_cubit.dart';
 import '../../../shared/widgets/visuals.dart';
-import '../../goals/domain/goal_funding_records.dart';
 import '../../investments/domain/investment_holding.dart';
 import 'accounts_cubit.dart';
 
-/// One holding: value, actual returns, dividends, valuation history and
-/// the goals it is linked to.
+/// One holding: value, actual returns, dividends and valuation history.
 class HoldingDetailScreen extends StatelessWidget {
   const HoldingDetailScreen({
     super.key,
@@ -54,17 +52,6 @@ class _HoldingView extends StatelessWidget {
 
   String _money(int minor, {bool signed = false}) =>
       Money.format(minor, holding.currency, signed: signed);
-
-  Map<String, String> get _accountOptions => {
-    for (final account in data.accounts)
-      if (account.currency == holding.currency) account.id: account.label,
-  };
-
-  Map<String, String> get _unitLinks => {
-    for (final link in data.links)
-      if (link.allocation.basis == AllocationBasis.units)
-        link.allocation.id: '${link.ownerName} (${link.share})',
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +145,7 @@ class _HoldingView extends StatelessWidget {
                   'Unrealised gain',
                   _money(holding.unrealizedGainMinor, signed: true),
                   color: Visuals.gain(holding.unrealizedGainMinor, scheme),
-                  hint: 'Appreciation is not income until it is realised',
+                  hint: 'On paper until it is sold',
                 ),
                 DetailRow(
                   'Realised gain',
@@ -186,25 +173,7 @@ class _HoldingView extends StatelessWidget {
               ],
             ),
           ),
-          if (data.links.isNotEmpty) ...[
-            const SectionHeader('Linked to'),
-            AppCard(
-              child: Column(
-                children: [
-                  for (final link in data.links)
-                    DetailRow(
-                      link.ownerName,
-                      Money.format(
-                        link.valueMinor,
-                        holding.currency,
-                        whole: true,
-                      ),
-                      hint: link.share,
-                    ),
-                ],
-              ),
-            ),
-          ],
+
           if (data.dividends.isNotEmpty) ...[
             const SectionHeader('Dividends'),
             AppCard(
@@ -214,9 +183,7 @@ class _HoldingView extends StatelessWidget {
                     DetailRow(
                       formatDate(dividend.date, services.localOffset),
                       _money(dividend.amountMinor),
-                      hint: dividend.reinvested
-                          ? 'Reinvested'
-                          : 'Paid into ${data.accounts.where((a) => a.id == dividend.accountId).firstOrNull?.label ?? 'an unlinked account'}',
+                      hint: dividend.reinvested ? 'Reinvested' : 'Paid out',
                     ),
                 ],
               ),
@@ -248,14 +215,6 @@ class _HoldingView extends StatelessWidget {
         AmountSpec('amount', 'Amount invested', currency: holding.currency),
         const NumberSpec('units', 'Units bought'),
         DateSpec('date', 'Date', initial: services.localNow),
-        ChoiceSpec<String>('account', 'Paid from', options: _accountOptions),
-        if (_unitLinks.isNotEmpty)
-          ChoiceSpec<String>(
-            'link',
-            'Add the units to',
-            options: _unitLinks,
-            noneLabel: 'Not for a goal',
-          ),
       ],
     );
     if (values == null || !context.mounted) return;
@@ -266,8 +225,6 @@ class _HoldingView extends StatelessWidget {
         values['amount']! as int,
         units: values['units'] as double?,
         at: services.instantFor(values['date'] as DateTime?),
-        fromAccountId: values['account'] as String?,
-        allocationId: values['link'] as String?,
       ),
       success: 'Contribution recorded',
     );
@@ -283,14 +240,6 @@ class _HoldingView extends StatelessWidget {
         AmountSpec('amount', 'Proceeds', currency: holding.currency),
         const NumberSpec('units', 'Units sold'),
         DateSpec('date', 'Date', initial: services.localNow),
-        ChoiceSpec<String>('account', 'Paid into', options: _accountOptions),
-        if (_unitLinks.isNotEmpty)
-          ChoiceSpec<String>(
-            'link',
-            'Take the units from',
-            options: _unitLinks,
-            noneLabel: 'Units no goal owns',
-          ),
       ],
     );
     if (values == null || !context.mounted) return;
@@ -301,8 +250,6 @@ class _HoldingView extends StatelessWidget {
         values['amount']! as int,
         units: values['units'] as double?,
         at: services.instantFor(values['date'] as DateTime?),
-        toAccountId: values['account'] as String?,
-        fromAllocationId: values['link'] as String?,
       ),
       success: 'Redemption recorded',
     );
@@ -325,15 +272,6 @@ class _HoldingView extends StatelessWidget {
           'Units added',
           visibleWhen: (values) => values['reinvested'] == true,
         ),
-        ChoiceSpec<String>(
-          'account',
-          'Paid into',
-          options: _accountOptions,
-          initial: _accountOptions.containsKey(holding.dividendAccountId)
-              ? holding.dividendAccountId
-              : null,
-          visibleWhen: (values) => values['reinvested'] != true,
-        ),
       ],
     );
     if (values == null || !context.mounted) return;
@@ -345,7 +283,6 @@ class _HoldingView extends StatelessWidget {
         at: services.instantFor(values['date'] as DateTime?),
         reinvested: values['reinvested'] as bool? ?? false,
         unitsAdded: values['units'] as double? ?? 0,
-        toAccountId: values['account'] as String?,
       ),
       success: 'Dividend recorded',
     );
@@ -355,7 +292,7 @@ class _HoldingView extends StatelessWidget {
     final values = await showFormSheet(
       context,
       title: 'Update value',
-      description: 'Changes the unrealised gain only. It is never income.',
+      description: 'Changes the unrealised gain only.',
       fields: [
         AmountSpec(
           'value',
@@ -391,27 +328,16 @@ class _HoldingView extends StatelessWidget {
           initial: holding.type,
           options: {for (final type in InvestmentType.values) type: type.label},
         ),
-        ChoiceSpec<String>(
-          'account',
-          'Dividends are paid into',
-          options: _accountOptions,
-          initial: _accountOptions.containsKey(holding.dividendAccountId)
-              ? holding.dividendAccountId
-              : null,
-        ),
         TextSpec('notes', 'Notes', initial: holding.notes, maxLines: 3),
       ],
     );
     if (values == null || !context.mounted) return;
-    final account = values['account'] as String?;
     await runAction(
       context,
       () => services.investments.updateHolding(
         holding.id,
         name: values['name']! as String,
         type: values['type']! as InvestmentType,
-        dividendAccountId: account,
-        clearDividendAccount: account == null,
         notes: values['notes'] as String? ?? '',
       ),
     );

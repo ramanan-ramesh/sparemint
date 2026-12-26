@@ -16,8 +16,8 @@ enum InvestmentType {
   final String label;
 }
 
-/// One investment holding. The same holding serves independent investments
-/// and investments linked to goals; linking never copies it.
+/// One investment holding: what was put in, what it is worth and what it
+/// returned.
 class InvestmentHolding {
   const InvestmentHolding({
     required this.id,
@@ -35,7 +35,6 @@ class InvestmentHolding {
     this.dividendsCashMinor = 0,
     this.dividendsReinvestedMinor = 0,
     this.lastDividendDate,
-    this.dividendAccountId,
     this.notes = '',
   });
 
@@ -58,7 +57,6 @@ class InvestmentHolding {
     dividendsCashMinor: json['dividendsCashMinor'] as int? ?? 0,
     dividendsReinvestedMinor: json['dividendsReinvestedMinor'] as int? ?? 0,
     lastDividendDate: dateFromJson(json['lastDividendDate']),
-    dividendAccountId: json['dividendAccountId'] as String?,
     notes: json['notes'] as String? ?? '',
     createdAt: dateFromJson(json['createdAt'])!,
   );
@@ -85,13 +83,10 @@ class InvestmentHolding {
   final int dividendsCashMinor;
   final int dividendsReinvestedMinor;
   final DateTime? lastDividendDate;
-
-  /// Bank account that receives cash dividends.
-  final String? dividendAccountId;
   final String notes;
   final DateTime createdAt;
 
-  /// Appreciation of what is held. Not income until it is realised.
+  /// Appreciation of what is held.
   int get unrealizedGainMinor => currentValueMinor - costBasisMinor;
 
   /// Unrealised gain + realised gain + cash dividends. Reinvested dividends
@@ -115,8 +110,6 @@ class InvestmentHolding {
     int? dividendsCashMinor,
     int? dividendsReinvestedMinor,
     DateTime? lastDividendDate,
-    String? dividendAccountId,
-    bool clearDividendAccount = false,
     String? notes,
   }) => InvestmentHolding(
     id: id,
@@ -134,9 +127,6 @@ class InvestmentHolding {
     dividendsReinvestedMinor:
         dividendsReinvestedMinor ?? this.dividendsReinvestedMinor,
     lastDividendDate: lastDividendDate ?? this.lastDividendDate,
-    dividendAccountId: clearDividendAccount
-        ? null
-        : dividendAccountId ?? this.dividendAccountId,
     notes: notes ?? this.notes,
     createdAt: createdAt,
   );
@@ -156,7 +146,6 @@ class InvestmentHolding {
     'dividendsCashMinor': dividendsCashMinor,
     'dividendsReinvestedMinor': dividendsReinvestedMinor,
     'lastDividendDate': dateToJson(lastDividendDate),
-    'dividendAccountId': dividendAccountId,
     'notes': notes,
     'createdAt': dateToJson(createdAt),
   };
@@ -194,7 +183,7 @@ class InvestmentValuation {
   };
 }
 
-/// A dividend of a holding: when, how much, and where it went.
+/// A dividend of a holding: when, how much, and whether it was reinvested.
 class InvestmentDividend {
   const InvestmentDividend({
     required this.id,
@@ -202,7 +191,6 @@ class InvestmentDividend {
     required this.date,
     required this.amountMinor,
     required this.reinvested,
-    this.accountId,
     this.unitsAdded = 0,
   });
 
@@ -212,7 +200,6 @@ class InvestmentDividend {
     date: dateFromJson(json['date'])!,
     amountMinor: json['amountMinor'] as int,
     reinvested: json['reinvested'] as bool? ?? false,
-    accountId: json['accountId'] as String?,
     unitsAdded: (json['unitsAdded'] as num? ?? 0).toDouble(),
   );
 
@@ -222,9 +209,6 @@ class InvestmentDividend {
   final DateTime date;
   final int amountMinor;
   final bool reinvested;
-
-  /// Bank account that received a cash dividend.
-  final String? accountId;
   final double unitsAdded;
 
   Json toJson() => {
@@ -233,7 +217,6 @@ class InvestmentDividend {
     'date': dateToJson(date),
     'amountMinor': amountMinor,
     'reinvested': reinvested,
-    'accountId': accountId,
     'unitsAdded': unitsAdded,
   };
 }

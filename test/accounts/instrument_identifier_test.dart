@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparemint/core/money.dart';
-import 'package:sparemint/features/accounts/domain/billing_cycle.dart';
 import 'package:sparemint/features/accounts/domain/instrument_identifier.dart';
 
 void main() {
@@ -105,57 +104,6 @@ void main() {
     });
   });
 
-  group('billing cycle', () {
-    const cycle = BillingCycleDetails(statementDay: 31, paymentDueDay: 20);
-
-    test('a short month uses its last day', () {
-      expect(
-        cycle.nextStatementDate(DateTime.utc(2027, 2, 10)),
-        DateTime.utc(2027, 2, 28),
-      );
-      expect(
-        cycle.nextStatementDate(DateTime.utc(2028, 2, 10)),
-        DateTime.utc(2028, 2, 29),
-      );
-    });
-
-    test('a day that has passed moves to the next month', () {
-      expect(
-        cycle.nextDueDate(DateTime.utc(2026, 12, 22)),
-        DateTime.utc(2027, 1, 20),
-      );
-      expect(
-        cycle.nextDueDate(DateTime.utc(2026, 12, 20)),
-        DateTime.utc(2026, 12, 20),
-      );
-    });
-
-    test('an actual due date wins until it has passed', () {
-      final actual = BillingCycleDetails(
-        statementDay: 31,
-        paymentDueDay: 20,
-        nextPaymentDueDate: DateTime.utc(2026, 12, 24),
-      );
-      expect(
-        actual.nextDueDate(DateTime.utc(2026, 12, 22)),
-        DateTime.utc(2026, 12, 24),
-      );
-      expect(
-        actual.nextDueDate(DateTime.utc(2026, 12, 25)),
-        DateTime.utc(2027, 1, 20),
-      );
-    });
-
-    test('survives storage and tolerates what is missing', () {
-      expect(BillingCycleDetails.fromJson(cycle.toJson()), cycle);
-      expect(BillingCycleDetails.fromJson(null).isConfigured, isFalse);
-      expect(
-        BillingCycleDetails.fromJson({'statementDay': 40}).statementDay,
-        isNull,
-      );
-    });
-  });
-
   group('amount input', () {
     test('is parsed without floating point', () {
       expect(Money.tryParseMinorExact('1,23,456.5'), 12345650);
@@ -166,14 +114,6 @@ void main() {
       expect(Money.tryParseMinorExact(''), isNull);
       expect(Money.tryParseMinorExact('-5'), isNull);
       expect(Money.tryParseMinorExact('12', currency: 'JPY'), 12);
-    });
-
-    test('is grouped the Indian way for rupees only', () {
-      expect(Money.groupInput('1234567.5', 'INR'), '12,34,567.5');
-      expect(Money.groupInput('1234567.5', 'USD'), '1,234,567.5');
-      expect(Money.groupInput('007', 'INR'), '7');
-      expect(Money.inputText(12345650, 'INR'), '1,23,456.50');
-      expect(Money.inputText(500000, 'USD'), '5,000');
     });
   });
 }

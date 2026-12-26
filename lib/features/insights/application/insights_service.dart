@@ -2,7 +2,6 @@ import '../../../core/clock.dart';
 import '../../../core/period.dart';
 import '../../events/data/aggregate_repository.dart';
 import '../../events/domain/financial_aggregate.dart';
-import '../../goals/application/goal_service.dart';
 import '../../ingestion/data/ingestion_repository.dart';
 import '../../investments/application/investment_service.dart';
 import '../domain/insight_rules.dart';
@@ -18,12 +17,11 @@ enum ReportRange {
   final String label;
 }
 
-/// Reads aggregates, goals, salary history and valuations and turns them
+/// Reads aggregates, salary history and valuations and turns them
 /// into chart series and insights. It never reads individual events.
 class InsightsService {
   InsightsService({
     required this._aggregates,
-    required this._goals,
     required this._salary,
     required this._investments,
     required this._ingestion,
@@ -36,7 +34,6 @@ class InsightsService {
   static const int yearlyPoints = 5;
 
   final AggregateRepository _aggregates;
-  final GoalService _goals;
   final SalaryService _salary;
   final InvestmentService _investments;
   final IngestionRepository _ingestion;
@@ -105,17 +102,6 @@ class InsightsService {
 
     add(InsightRules.spendingChange(recent[2], recent[1]));
 
-    final quarter = Period.previousQuarter(Period.quarterKey(current));
-    final earlier = Period.previousQuarter(quarter);
-    add(
-      InsightRules.savingsRateChange(
-        quarter: quarter,
-        current: await _quarter(quarter, currency),
-        previousQuarter: earlier,
-        previous: await _quarter(earlier, currency),
-      ),
-    );
-
     insights.addAll(InsightRules.categoryTrends(recent).take(2));
 
     final history = [
@@ -138,10 +124,6 @@ class InsightsService {
           after: await _aggregates.months(months.after, currency),
         ),
       );
-    }
-
-    for (final goal in (await _goals.overview()).goals) {
-      if (goal.goal.currency == currency) add(InsightRules.goalAtRisk(goal));
     }
 
     final valueMonths = Period.lastMonths(lastComplete, 3);
@@ -182,12 +164,4 @@ class InsightsService {
       });
     return [for (final (_, insight) in indexed) insight];
   }
-
-  Future<FinancialAggregate> _quarter(String quarter, String currency) async =>
-      FinancialAggregate.combine(
-        await _aggregates.months(Period.monthsOfQuarter(quarter), currency),
-        granularity: AggregateGranularity.month,
-        period: quarter,
-        currency: currency,
-      );
 }

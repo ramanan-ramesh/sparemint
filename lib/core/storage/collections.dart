@@ -8,7 +8,6 @@ class Collections {
 
   String get accounts => _path('accounts');
   String get creditCards => _path('creditCards');
-  String get creditCardStatements => _path('creditCardStatements');
 
   String get sourceCheckpoints => _path('sourceCheckpoints');
   String get financialEventIndex => _path('financialEventIndex');
@@ -19,17 +18,10 @@ class Collections {
   String get eventSourceReferences => _path('eventSourceReferences');
   String get financialAggregates => _path('financialAggregates');
   String get pendingReviews => _path('pendingReviews');
-  String get processingFailures => _path('processingFailures');
   String get recentActivity => _path('recentActivity');
   String get merchants => _path('merchants');
   String get categoryRules => _path('categoryRules');
   String get customCategories => _path('customCategories');
-
-  String get goals => _path('goals');
-  String get goalBudgetItems => _path('goalBudgetItems');
-  String get goalContributions => _path('goalContributions');
-  String get goalAllocations => _path('goalAllocations');
-  String get savingsAllocations => _path('savingsAllocations');
 
   String get investments => _path('investments');
   String get investmentValuations => _path('investmentValuations');
@@ -45,23 +37,16 @@ class Collections {
   List<String> get all => [
     accounts,
     creditCards,
-    creditCardStatements,
     sourceCheckpoints,
     financialEventIndex,
     eventAmountIndex,
     eventSourceReferences,
     financialAggregates,
     pendingReviews,
-    processingFailures,
     recentActivity,
     merchants,
     categoryRules,
     customCategories,
-    goals,
-    goalBudgetItems,
-    goalContributions,
-    goalAllocations,
-    savingsAllocations,
     investments,
     investmentValuations,
     investmentDividends,

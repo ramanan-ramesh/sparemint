@@ -27,7 +27,7 @@ void main() {
 
     final audit = await second.auditor.verify();
     expect(audit.mismatches, isEmpty);
-    expect(audit.eventsChecked, greaterThan(60));
+    expect(audit.eventsChecked, greaterThan(40));
 
     final persisted = firestore.dump();
     expect(persisted.contains('482913'), isFalse, reason: 'OTP');

@@ -1,20 +1,15 @@
-import 'dart:math' as math;
-
 import 'package:equatable/equatable.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-import '../../../core/money.dart';
 import '../domain/bank_account.dart';
 import '../domain/bank_catalogue.dart';
-import '../domain/billing_cycle.dart';
 import '../domain/credit_card.dart';
-import '../domain/instrument_identifier.dart';
 import '../domain/institutions.dart';
 import 'instrument_setup_cubit.dart';
 
 /// The part of the card an input is currently about.
-enum InstrumentField { institution, name, number, type, amount, billing }
+enum InstrumentField { institution, name, number, type }
 
 /// Everything a card preview shows. It carries the masked number only.
 class InstrumentPreviewData extends Equatable {
@@ -26,10 +21,6 @@ class InstrumentPreviewData extends Equatable {
     this.name = '',
     this.accountKind,
     this.maskedNumber,
-    this.amountMinor,
-    this.balanceStatus = BalanceStatus.known,
-    this.creditLimitMinor,
-    this.billing = const BillingCycleDetails(),
     this.isActive = true,
   });
 
@@ -42,10 +33,6 @@ class InstrumentPreviewData extends Equatable {
         name: draft.cardName,
         accountKind: draft.accountKind,
         maskedNumber: draft.identifier?.masked,
-        amountMinor: draft.amountMinor,
-        balanceStatus: draft.balanceStatus,
-        creditLimitMinor: draft.creditLimitMinor,
-        billing: draft.billing,
       );
 
   factory InstrumentPreviewData.ofAccount(BankAccount account) =>
@@ -58,8 +45,6 @@ class InstrumentPreviewData extends Equatable {
         institutionCode: account.institutionCode,
         accountKind: account.kind,
         maskedNumber: account.identifier?.masked,
-        amountMinor: account.hasKnownBalance ? account.balanceMinor : null,
-        balanceStatus: account.balanceStatus,
         isActive: account.isActive,
       );
 
@@ -71,10 +56,6 @@ class InstrumentPreviewData extends Equatable {
         institutionCode: card.issuerCode,
         name: card.name,
         maskedNumber: card.identifier?.masked,
-        amountMinor: card.hasKnownBalance ? card.outstandingMinor : null,
-        balanceStatus: card.balanceStatus,
-        creditLimitMinor: card.creditLimitMinor,
-        billing: card.billingCycle,
         isActive: card.isActive,
       );
 
@@ -92,23 +73,9 @@ class InstrumentPreviewData extends Equatable {
   final String name;
   final AccountKind? accountKind;
   final String? maskedNumber;
-  final int? amountMinor;
-  final BalanceStatus balanceStatus;
-  final int? creditLimitMinor;
-  final BillingCycleDetails billing;
   final bool isActive;
 
   bool get isBank => kind == InstrumentKind.bankAccount;
-
-  String get amountLabel => isBank ? 'Balance' : 'Owed';
-
-  /// The amount as text, or null while there is nothing to show.
-  String? get amountText => switch (balanceStatus) {
-    BalanceStatus.unknown => 'Not set',
-    _ when amountMinor == null => null,
-    BalanceStatus.estimated => '≈ ${Money.format(amountMinor!, currency)}',
-    BalanceStatus.known => Money.format(amountMinor!, currency),
-  };
 
   String get semanticLabel {
     final number = maskedNumber;
@@ -118,7 +85,6 @@ class InstrumentPreviewData extends Equatable {
       if (name.isNotEmpty) name,
       if (accountKind != null) accountKind!.label,
       if (number != null) 'ending ${number.substring(number.length - 4)}',
-      if (amountText != null) '${amountLabel.toLowerCase()} $amountText',
       if (!isActive) 'inactive',
     ].join(', ');
   }
@@ -132,10 +98,6 @@ class InstrumentPreviewData extends Equatable {
     name,
     accountKind,
     maskedNumber,
-    amountMinor,
-    balanceStatus,
-    creditLimitMinor,
-    billing,
     isActive,
   ];
 }
@@ -148,14 +110,12 @@ IconData accountKindIcon(AccountKind kind) => switch (kind) {
 };
 
 /// A drawn bank account card or credit card that follows [data] with small
-/// transitions. Tapping it runs [onTap], or turns it over when [flippable].
-class FinancialInstrumentPreview extends StatefulWidget {
+/// transitions. Tapping it runs [onTap].
+class FinancialInstrumentPreview extends StatelessWidget {
   const FinancialInstrumentPreview({
     super.key,
     required this.data,
     this.focus,
-    this.flippable = false,
-    this.showBack = false,
     this.onTap,
     this.animateEntrance = false,
   });
@@ -163,35 +123,15 @@ class FinancialInstrumentPreview extends StatefulWidget {
   /// Width divided by height of the card.
   static const double aspectRatio = 340 / 214;
 
+  static const Size _designSize = Size(340, 214);
+
   final InstrumentPreviewData data;
   final InstrumentField? focus;
-  final bool flippable;
-
-  /// Which side faces the user; a change turns the card over.
-  final bool showBack;
   final VoidCallback? onTap;
   final bool animateEntrance;
 
   @override
-  State<FinancialInstrumentPreview> createState() =>
-      _FinancialInstrumentPreviewState();
-}
-
-class _FinancialInstrumentPreviewState
-    extends State<FinancialInstrumentPreview> {
-  late bool _showBack = widget.showBack;
-
-  static const Size _designSize = Size(340, 214);
-
-  @override
-  void didUpdateWidget(FinancialInstrumentPreview old) {
-    super.didUpdateWidget(old);
-    if (widget.showBack != old.showBack) _showBack = widget.showBack;
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final data = widget.data;
     final scheme = Theme.of(context).colorScheme;
     final still = MediaQuery.disableAnimationsOf(context);
     final palette = data.isBank
@@ -203,40 +143,9 @@ class _FinancialInstrumentPreviewState
             scheme.inverseSurface,
             Color.lerp(scheme.inverseSurface, scheme.primary, 0.4)!,
           ], scheme.onInverseSurface);
-    final onTap =
-        widget.onTap ??
-        (widget.flippable
-            ? () => setState(() => _showBack = !_showBack)
-            : null);
 
-    Widget face(Widget child) => _CardShell(palette: palette, child: child);
-    final front = face(
-      data.isBank
-          ? _BankFront(data, palette, widget.focus, widget.flippable)
-          : _CreditFront(data, palette, widget.focus, widget.flippable),
-    );
-    final back = face(_Back(data, palette, widget.focus));
-
-    Widget card = TweenAnimationBuilder<double>(
-      tween: Tween(end: _showBack ? 1.0 : 0.0),
-      duration: still ? Duration.zero : const Duration(milliseconds: 520),
-      curve: Curves.easeInOutCubic,
-      builder: (context, turn, _) => Transform(
-        alignment: Alignment.center,
-        transform: Matrix4.identity()
-          ..setEntry(3, 2, 0.0012)
-          ..rotateX(turn * math.pi),
-        child: turn > 0.5
-            ? Transform(
-                alignment: Alignment.center,
-                transform: Matrix4.rotationX(math.pi),
-                child: back,
-              )
-            : front,
-      ),
-    );
-    card = AspectRatio(
-      aspectRatio: FinancialInstrumentPreview.aspectRatio,
+    Widget card = AspectRatio(
+      aspectRatio: aspectRatio,
       child: FittedBox(
         child: SizedBox.fromSize(
           size: _designSize,
@@ -246,7 +155,12 @@ class _FinancialInstrumentPreviewState
               child: InkWell(
                 onTap: onTap,
                 borderRadius: BorderRadius.circular(_CardShell.radius),
-                child: card,
+                child: _CardShell(
+                  palette: palette,
+                  child: data.isBank
+                      ? _BankFront(data, palette, focus)
+                      : _CreditFront(data, palette, focus),
+                ),
               ),
             ),
           ),
@@ -254,7 +168,7 @@ class _FinancialInstrumentPreviewState
       ),
     );
     if (!data.isActive) card = Opacity(opacity: 0.55, child: card);
-    if (widget.animateEntrance && !still) {
+    if (animateEntrance && !still) {
       card = TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 480),
@@ -274,9 +188,6 @@ class _FinancialInstrumentPreviewState
       label: data.semanticLabel,
       button: onTap != null,
       onTap: onTap,
-      hint: widget.flippable && widget.onTap == null
-          ? 'Turns the card over'
-          : null,
       child: ExcludeSemantics(child: card),
     );
   }
@@ -395,40 +306,6 @@ class _Morph extends StatelessWidget {
   );
 }
 
-class _Amount extends StatelessWidget {
-  const _Amount(this.data, this.palette, {required this.size});
-
-  final InstrumentPreviewData data;
-  final _Palette palette;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = palette.text(size, weight: FontWeight.w700);
-    final amount = data.amountMinor;
-    if (amount == null || data.balanceStatus == BalanceStatus.unknown) {
-      return _Morph(
-        data.amountText ?? '—',
-        style.copyWith(color: palette.faint),
-      );
-    }
-    final prefix = data.balanceStatus == BalanceStatus.estimated ? '≈ ' : '';
-    return TweenAnimationBuilder<int>(
-      tween: IntTween(end: amount),
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 420),
-      curve: Curves.easeOutCubic,
-      builder: (context, value, _) => Text(
-        '$prefix${Money.format(value, data.currency)}',
-        style: style,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-    );
-  }
-}
-
 class _Number extends StatelessWidget {
   const _Number(this.data, this.palette, this.focus, this.placeholder);
 
@@ -456,16 +333,6 @@ class _Number extends StatelessWidget {
       ),
     );
   }
-}
-
-class _FlipHint extends StatelessWidget {
-  const _FlipHint(this.palette);
-
-  final _Palette palette;
-
-  @override
-  Widget build(BuildContext context) =>
-      Icon(Icons.flip_rounded, size: 16, color: palette.faint);
 }
 
 class _InstitutionMark extends StatelessWidget {
@@ -508,12 +375,11 @@ class _InstitutionMark extends StatelessWidget {
 }
 
 class _BankFront extends StatelessWidget {
-  const _BankFront(this.data, this.palette, this.focus, this.flippable);
+  const _BankFront(this.data, this.palette, this.focus);
 
   final InstrumentPreviewData data;
   final _Palette palette;
   final InstrumentField? focus;
-  final bool flippable;
 
   @override
   Widget build(BuildContext context) {
@@ -559,45 +425,20 @@ class _BankFront extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 6),
-            _TypeBadge(kind, palette, focus == InstrumentField.type),
           ],
         ),
+        const Spacer(),
+        _Number(data, palette, focus, 'XXXXXX ····'),
         const Spacer(),
         Row(
           children: [
-            Expanded(child: _Number(data, palette, focus, 'XXXXXX ····')),
-            if (flippable) _FlipHint(palette),
+            _TypeBadge(kind, palette, focus == InstrumentField.type),
+            const Spacer(),
+            Text(
+              data.currency,
+              style: palette.text(12).copyWith(color: palette.faint),
+            ),
           ],
-        ),
-        const Spacer(),
-        _Spot(
-          active: focus == InstrumentField.amount,
-          ink: palette.ink,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'BALANCE',
-                      style: palette
-                          .text(10)
-                          .copyWith(color: palette.faint, letterSpacing: 1.2),
-                    ),
-                    const SizedBox(height: 3),
-                    _Amount(data, palette, size: 24),
-                  ],
-                ),
-              ),
-              Text(
-                data.currency,
-                style: palette.text(12).copyWith(color: palette.faint),
-              ),
-            ],
-          ),
         ),
       ],
     );
@@ -657,12 +498,11 @@ class _TypeBadge extends StatelessWidget {
 }
 
 class _CreditFront extends StatelessWidget {
-  const _CreditFront(this.data, this.palette, this.focus, this.flippable);
+  const _CreditFront(this.data, this.palette, this.focus);
 
   final InstrumentPreviewData data;
   final _Palette palette;
   final InstrumentField? focus;
-  final bool flippable;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -696,11 +536,7 @@ class _CreditFront extends StatelessWidget {
               ),
             ),
           ),
-          Icon(
-            flippable ? Icons.flip_rounded : Icons.contactless_outlined,
-            size: flippable ? 16 : 22,
-            color: palette.faint,
-          ),
+          Icon(Icons.contactless_outlined, size: 22, color: palette.faint),
         ],
       ),
       const Spacer(),
@@ -731,25 +567,9 @@ class _CreditFront extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          _Spot(
-            active: focus == InstrumentField.amount,
-            ink: palette.ink,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  'OWED',
-                  style: palette
-                      .text(10)
-                      .copyWith(color: palette.faint, letterSpacing: 1.2),
-                ),
-                const SizedBox(height: 3),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 150),
-                  child: _Amount(data, palette, size: 20),
-                ),
-              ],
-            ),
+          Text(
+            data.currency,
+            style: palette.text(12).copyWith(color: palette.faint),
           ),
         ],
       ),
@@ -796,94 +616,4 @@ class _ChipPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ChipPainter old) => false;
-}
-
-class _Back extends StatelessWidget {
-  const _Back(this.data, this.palette, this.focus);
-
-  final InstrumentPreviewData data;
-  final _Palette palette;
-  final InstrumentField? focus;
-
-  static String _day(int? day) => day == null ? 'Not set' : 'Day $day';
-
-  @override
-  Widget build(BuildContext context) {
-    final limit = data.creditLimitMinor;
-    final rows = data.isBank
-        ? [
-            ('Type', data.accountKind?.label ?? 'Not set'),
-            ('Currency', data.currency),
-            (
-              'Balance',
-              switch (data.balanceStatus) {
-                BalanceStatus.known => 'Exact',
-                BalanceStatus.estimated => 'Estimated',
-                BalanceStatus.unknown => 'Not set',
-              },
-            ),
-          ]
-        : [
-            ('Statement', _day(data.billing.statementDay)),
-            ('Payment due', _day(data.billing.paymentDueDay)),
-            (
-              'Credit limit',
-              limit == null ? 'Not set' : Money.format(limit, data.currency),
-            ),
-          ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          data.isBank ? 'ACCOUNT DETAILS' : 'BILLING',
-          style: palette
-              .text(11, weight: FontWeight.w700)
-              .copyWith(color: palette.faint, letterSpacing: 1.4),
-        ),
-        const SizedBox(height: 8),
-        _Spot(
-          active: focus == InstrumentField.billing,
-          ink: palette.ink,
-          child: Column(
-            children: [
-              for (final (label, value) in rows)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          label,
-                          style: palette
-                              .text(13)
-                              .copyWith(color: palette.faint),
-                        ),
-                      ),
-                      _Morph(
-                        value,
-                        palette.text(14, weight: FontWeight.w600),
-                        alignment: Alignment.centerRight,
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const Spacer(),
-        Row(
-          children: [
-            Icon(Icons.lock_outline_rounded, size: 13, color: palette.faint),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                'Only the last 4 digits are kept',
-                style: palette.text(11).copyWith(color: palette.faint),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
 }

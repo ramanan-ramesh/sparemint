@@ -4,7 +4,6 @@ import 'package:sparemint/core/money.dart';
 /// Everything a user would notice if persisted state were lost or read
 /// back differently after a restart.
 Future<Map<String, Object?>> fingerprintOf(AppServices services) async {
-  final overview = await services.goals.overview();
   final inbox = await services.review.inbox();
   final portfolio = await services.investments.portfolio();
   final months = await services.aggregates.months([
@@ -16,30 +15,16 @@ Future<Map<String, Object?>> fingerprintOf(AppServices services) async {
   return {
     'accounts': [
       for (final account in await services.accounts.accounts())
-        '${account.label}=${account.balanceMinor}',
+        '${account.label}:${account.kind.name}:${account.isActive}',
     ],
     'cards': [
       for (final card in await services.accounts.cards())
-        '${card.label}=${card.outstandingMinor}',
-    ],
-    'statements': [
-      for (final statement in await services.accounts.statements())
-        '${statement.id}=${statement.paidMinor}/${statement.totalDueMinor}',
+        '${card.label}:${card.isActive}',
     ],
     'months': [
       for (final month in months)
         (month.metrics.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))
             .toString(),
-    ],
-    'goals': [
-      for (final goal in overview.goals)
-        '${goal.goal.name}:${goal.status.name}:'
-            '${goal.funding.fundingValueMinor}:${goal.funding.spentMinor}:'
-            '${goal.projection.shortfallMinor}:${goal.budget.plannedMinor}',
-    ],
-    'savings': [
-      for (final pot in overview.savings)
-        '${pot.allocation.name}=${pot.balanceMinor}',
     ],
     'holdings': [
       for (final holding in portfolio.holdings)
@@ -48,9 +33,8 @@ Future<Map<String, Object?>> fingerprintOf(AppServices services) async {
     ],
     'pending': [
       for (final item in inbox.pending)
-        '${item.merchantName}:${item.reason.name}:${item.amountMinor}',
+        '${item.merchantName}:${item.suggestedCategoryId}:${item.amountMinor}',
     ],
-    'failures': [for (final failure in inbox.failures) failure.reason],
     'recent': inbox.recent.length,
     'salary': [
       for (final step in await services.salary.history())

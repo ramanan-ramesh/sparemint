@@ -2,10 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sparemint/app/app_services.dart';
 import 'package:sparemint/core/clock.dart';
 import 'package:sparemint/features/accounts/domain/bank_account.dart';
-import 'package:sparemint/features/accounts/domain/billing_cycle.dart';
 import 'package:sparemint/features/accounts/domain/credit_card.dart';
 import 'package:sparemint/features/accounts/domain/instrument_identifier.dart';
-import 'package:sparemint/features/accounts/presentation/accounts_cubit.dart';
 import 'package:sparemint/features/accounts/presentation/instrument_setup_cubit.dart';
 
 import '../support/test_store.dart';
@@ -40,11 +38,12 @@ void main() {
     cubit.next();
     cubit.selectAccountType(AccountKind.salary);
     cubit.next();
+    expect(
+      cubit.state.step,
+      SetupStep.review,
+      reason: 'no balance is asked for',
+    );
     cubit.setCurrency('USD');
-    cubit.setAmount(250000);
-    cubit.setBalanceStatus(BalanceStatus.estimated);
-    cubit.next();
-    expect(cubit.state.step, SetupStep.review);
 
     await cubit.save();
     expect(cubit.state.status, SetupStatus.saved);
@@ -56,10 +55,11 @@ void main() {
     expect(account.maskedNumber, 'XXXXXX1234');
     expect(account.kind, AccountKind.salary);
     expect(account.currency, 'USD');
-    expect(account.balanceMinor, 250000);
-    expect(account.balanceStatus, BalanceStatus.estimated);
-    expect(account.balanceUpdatedAt, _now);
     expect(account.isActive, isTrue);
+    expect(
+      account.toJson().keys.where((key) => key.contains('balance')),
+      isEmpty,
+    );
   });
 
   test('cash on hand needs neither a bank nor a number', () async {
@@ -70,16 +70,13 @@ void main() {
     cubit.next();
     expect(cubit.state.step, SetupStep.accountType);
     cubit.next();
-    cubit.setAmount(0);
-    cubit.next();
+    expect(cubit.state.step, SetupStep.review);
     await cubit.save();
 
     final account = (await services.accounts.accounts()).single;
     expect(account.kind, AccountKind.cashWallet);
     expect(account.name, 'Cash');
     expect(account.last4, isEmpty);
-    expect(account.balanceMinor, 0);
-    expect(account.balanceStatus, BalanceStatus.known);
   });
 
   test('saving sends the user back to what is missing', () async {
@@ -87,108 +84,53 @@ void main() {
     final cubit = InstrumentSetupCubit.newBankAccount(services);
     cubit.selectInstitution('ICICI Bank');
     cubit.setIdentifier(_lastFour('5678'));
-    cubit.selectAccountType(AccountKind.savings);
     cubit.goTo(SetupStep.review);
 
     await cubit.save();
 
-    expect(cubit.state.step, SetupStep.amount);
-    expect(cubit.state.error, contains('Not sure yet'));
+    expect(cubit.state.step, SetupStep.accountType);
+    expect(cubit.state.error, 'Choose the type of account.');
     expect(await services.accounts.accounts(), isEmpty);
   });
 
-  test('an unknown balance is stored as such and left out of totals', () async {
-    final services = await _services();
-    final cubit = InstrumentSetupCubit.newBankAccount(services);
-    cubit.selectInstitution('ICICI Bank');
-    cubit.setIdentifier(_lastFour('5678'));
-    cubit.selectAccountType(AccountKind.savings);
-    cubit.setAmount(900);
-    cubit.setBalanceStatus(BalanceStatus.unknown);
-    expect(cubit.state.amountMinor, isNull);
-    await cubit.save();
-    await services.accounts.saveAccount(
-      BankAccount(
-        id: 'known',
-        name: 'Known',
-        currency: 'INR',
-        balanceMinor: 700,
-        createdAt: _now,
-      ),
-    );
-
-    final accounts = await services.accounts.accounts();
-    expect(
-      accounts.firstWhere((a) => a.id != 'known').balanceStatus,
-      BalanceStatus.unknown,
-    );
-    final data = AccountsData(
-      accounts: accounts,
-      cards: const [],
-      statements: const [],
-      portfolio: await services.investments.portfolio(),
-      nowUtc: _now,
-    );
-    expect(data.cashMinor('INR'), 700);
-    expect(data.hasUnknownBalance('INR'), isTrue);
-  });
-
-  test(
-    'a credit card keeps its issuer, amount owed and billing cycle',
-    () async {
-      final services = await _services();
-      final cubit = InstrumentSetupCubit.newCreditCard(services);
-
-      cubit.selectInstitution('HDFC');
-      cubit.next();
-      expect(cubit.state.error, 'Give the card a name.');
-      cubit.setCardName('Millennia');
-      cubit.next();
-      cubit.setIdentifier(CardNumber.validateLastFour('4321').identifier);
-      cubit.next();
-      cubit.setAmount(1250050);
-      cubit.setCreditLimit(20000000);
-      cubit.next();
-      expect(cubit.state.step, SetupStep.billing);
-      cubit.setBilling(const BillingCycleDetails(statementDay: 12));
-      cubit.next();
-      expect(cubit.state.error, isNotNull);
-      cubit.setBilling(
-        const BillingCycleDetails(statementDay: 12, paymentDueDay: 2),
-      );
-      cubit.next();
-      await cubit.save();
-
-      final card = (await services.accounts.cards()).single;
-      expect(card.name, 'Millennia');
-      expect(card.issuer, 'HDFC');
-      expect(card.maskedNumber, 'XXXX XXXX XXXX 4321');
-      expect(card.outstandingMinor, 1250050);
-      expect(card.creditLimitMinor, 20000000);
-      expect(
-        card.billingCycle,
-        const BillingCycleDetails(statementDay: 12, paymentDueDay: 2),
-      );
-      expect(card.toJson()['billingCycle'], isA<Map<String, dynamic>>());
-    },
-  );
-
-  test('the billing cycle can be left for later', () async {
+  test('a credit card needs only its issuer, name and number', () async {
     final services = await _services();
     final cubit = InstrumentSetupCubit.newCreditCard(services);
-    cubit.selectInstitution('Axis');
+    expect(cubit.state.steps, [
+      SetupStep.institution,
+      SetupStep.number,
+      SetupStep.review,
+    ]);
+
+    cubit.selectInstitution('Axis Bank', code: 'utib');
+    cubit.next();
+    expect(cubit.state.error, 'Give the card a name.');
     cubit.setCardName('Ace');
+    cubit.next();
     cubit.setIdentifier(CardNumber.validateLastFour('4321').identifier);
-    cubit.setAmount(0);
-    cubit.goTo(SetupStep.billing);
-    cubit.setBilling(const BillingCycleDetails(statementDay: 5));
-
-    cubit.deferBilling();
-
+    cubit.next();
     expect(cubit.state.step, SetupStep.review);
     await cubit.save();
+
     final card = (await services.accounts.cards()).single;
-    expect(card.billingCycle.isConfigured, isFalse);
+    expect(card.name, 'Ace');
+    expect(card.issuer, 'Axis Bank');
+    expect(card.issuerCode, 'utib');
+    expect(card.maskedNumber, 'XXXX XXXX XXXX 4321');
+    expect(CreditCard.fromJson(card.toJson()).issuerCode, 'utib');
+    expect(card.toJson().keys, {
+      'id',
+      'name',
+      'issuer',
+      'issuerCode',
+      'last4',
+      'maskedNumber',
+      'numberEntryMode',
+      'currency',
+      'createdAt',
+      'updatedAt',
+      'isActive',
+    }, reason: 'nothing about dues, limits or billing is kept');
   });
 
   test('editing keeps the bank code and can change the bank', () async {
@@ -212,23 +154,8 @@ void main() {
     final saved = (await services.accounts.accounts()).single;
     expect(saved.institution, 'ICICI Bank Limited');
     expect(saved.institutionCode, 'icic');
+    expect(saved.name, 'ICICI Bank Limited Savings');
     expect(BankAccount.fromJson(saved.toJson()).institutionCode, 'icic');
-  });
-
-  test('a card keeps the issuer code', () async {
-    final services = await _services();
-    final cubit = InstrumentSetupCubit.newCreditCard(services);
-    cubit.selectInstitution('Axis Bank', code: 'utib');
-    cubit.setCardName('Ace');
-    cubit.setIdentifier(CardNumber.validateLastFour('4321').identifier);
-    cubit.setAmount(0);
-    cubit.goTo(SetupStep.billing);
-    cubit.deferBilling();
-    await cubit.save();
-
-    final card = (await services.accounts.cards()).single;
-    expect(card.issuerCode, 'utib');
-    expect(CreditCard.fromJson(card.toJson()).issuerCode, 'utib');
   });
 
   test('editing changes only what the user changed', () async {
@@ -239,7 +166,6 @@ void main() {
       institution: 'HDFC Bank',
       last4: '1234',
       currency: 'INR',
-      balanceMinor: 100000,
       createdAt: DateTime.utc(2026),
     );
     await services.accounts.saveAccount(original);
@@ -247,52 +173,26 @@ void main() {
     expect(cubit.state.step, SetupStep.review);
     expect(cubit.state.identifier!.masked, 'XXXXXX1234');
 
-    // An alert is applied while the editor is open.
+    // The account is deactivated while the editor is open.
     await services.accounts.updateAccount(
       'acc',
-      (current) => current.copyWith(balanceMinor: 75000),
+      (current) => current.copyWith(isActive: false),
     );
+    cubit.setCurrency('USD');
     cubit.selectAccountType(AccountKind.salary);
     await cubit.save();
 
     final saved = (await services.accounts.accounts()).single;
     expect(saved.kind, AccountKind.salary);
-    expect(saved.balanceMinor, 75000, reason: 'the balance was not edited');
+    expect(saved.isActive, isFalse, reason: 'that was not edited');
     expect(saved.name, 'Joint account', reason: 'a chosen name is kept');
+    expect(saved.currency, 'INR', reason: 'the currency is fixed at creation');
     expect(saved.last4, '1234');
     expect(saved.createdAt, original.createdAt);
     expect(saved.updatedAt, _now);
   });
 
-  test('editing a card can replace its balance and remove its limit', () async {
-    final services = await _services();
-    final original = CreditCard(
-      id: 'card',
-      name: 'Axis Ace',
-      issuer: 'AXIS',
-      last4: '4321',
-      currency: 'INR',
-      outstandingMinor: 5000,
-      creditLimitMinor: 20000000,
-      createdAt: DateTime.utc(2026),
-    );
-    await services.accounts.saveCard(original);
-    final cubit = InstrumentSetupCubit.editCard(services, original);
-
-    cubit.setCurrency('USD');
-    cubit.setAmount(8000);
-    cubit.setCreditLimit(null);
-    await cubit.save();
-
-    final saved = (await services.accounts.cards()).single;
-    expect(saved.currency, 'INR', reason: 'the currency is fixed at creation');
-    expect(saved.outstandingMinor, 8000);
-    expect(saved.creditLimitMinor, isNull);
-    expect(saved.issuer, 'AXIS');
-    expect(saved.last4, '4321');
-  });
-
-  test('instruments stored before this change still load', () {
+  test('instruments stored with balances and dues still load', () {
     final account = BankAccount.fromJson({
       'id': 'a',
       'name': 'Old',
@@ -300,19 +200,24 @@ void main() {
       'kind': 'salary',
       'currency': 'INR',
       'balanceMinor': 5,
+      'balanceStatus': 'estimated',
       'createdAt': '2026-01-01T00:00:00.000Z',
     });
     expect(account.identifier!.masked, 'XXXXXX1234');
-    expect(account.balanceStatus, BalanceStatus.known);
+    expect(account.kind, AccountKind.salary);
     expect(account.isActive, isTrue);
     final card = CreditCard.fromJson({
       'id': 'c',
       'name': 'Old',
       'last4': '4321',
       'currency': 'INR',
+      'outstandingMinor': 120000,
+      'creditLimitMinor': 20000000,
+      'billingCycle': {'statementDay': 12, 'paymentDueDay': 2},
+      'linkedToCardId': 'other',
       'createdAt': '2026-01-01T00:00:00.000Z',
     });
     expect(card.identifier!.masked, 'XXXX XXXX XXXX 4321');
-    expect(card.billingCycle.isConfigured, isFalse);
+    expect(card.label, 'Old ••4321');
   });
 }

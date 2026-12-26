@@ -17,108 +17,101 @@ import 'instrument_preview.dart';
 import 'instrument_setup_cubit.dart';
 import 'instrument_setup_screen.dart';
 
-/// Bank accounts, credit cards and investments in one place.
+/// The accounts and cards that alerts are matched to, and investments.
 class AccountsScreen extends StatelessWidget {
   const AccountsScreen({super.key});
 
   @override
   Widget build(BuildContext context) => LoadView<AccountsCubit, AccountsData>(
-    builder: (context, data) {
-      final currency = data.primaryCurrency;
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-        children: [
-          _NetCard(data: data, currency: currency),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _AddTile(
-                  icon: Icons.account_balance_rounded,
-                  title: 'Add bank account',
-                  description: 'Savings, salary or cash',
-                  onTap: () => openInstrumentSetup(
-                    context,
-                    kind: InstrumentKind.bankAccount,
-                  ),
+    builder: (context, data) => ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _AddTile(
+                icon: Icons.account_balance_rounded,
+                title: 'Add bank account',
+                description: 'Savings, salary or cash',
+                onTap: () => openInstrumentSetup(
+                  context,
+                  kind: InstrumentKind.bankAccount,
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _AddTile(
-                  icon: Icons.credit_card_rounded,
-                  title: 'Add credit card',
-                  description: 'Track what you owe',
-                  tinted: true,
-                  onTap: () => openInstrumentSetup(
-                    context,
-                    kind: InstrumentKind.creditCard,
-                  ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _AddTile(
+                icon: Icons.credit_card_rounded,
+                title: 'Add credit card',
+                description: 'Match its alerts',
+                tinted: true,
+                onTap: () => openInstrumentSetup(
+                  context,
+                  kind: InstrumentKind.creditCard,
                 ),
               ),
+            ),
+          ],
+        ),
+        const SectionHeader('Bank accounts'),
+        if (data.accounts.isEmpty)
+          const _Hint(
+            'Add the accounts your messages mention. Spending on an account '
+            'you added is categorised by itself when the payee is known; '
+            'everything else waits in Review.',
+          )
+        else
+          _Wallet(
+            cards: [
+              for (final account in data.accounts)
+                (
+                  account.id,
+                  InstrumentPreviewData.ofAccount(account),
+                  InstrumentDetailScreen.account(account.id),
+                ),
             ],
           ),
-          const SectionHeader('Bank accounts'),
-          if (data.accounts.isEmpty)
-            const _Hint(
-              'Add the accounts your messages mention. The last four digits '
-              'let Sparemint match alerts to the right account.',
-            )
-          else
-            _Wallet(
-              cards: [
-                for (final account in data.accounts)
-                  (
-                    account.id,
-                    InstrumentPreviewData.ofAccount(account),
-                    InstrumentDetailScreen.account(account.id),
-                  ),
-              ],
-            ),
-          const SectionHeader('Credit cards'),
-          if (data.cards.isEmpty)
-            const _Hint(
-              'Card purchases count as spending when they happen. Paying the '
-              'bill later only settles what you owe.',
-            )
-          else
-            _Wallet(
-              cards: [
-                for (final card in data.cards)
-                  (
-                    card.id,
-                    InstrumentPreviewData.ofCard(card),
-                    InstrumentDetailScreen.card(card.id),
-                  ),
-              ],
-            ),
-          SectionHeader(
-            'Investments',
-            trailing: IconButton(
-              tooltip: 'Add investment',
-              icon: const Icon(Icons.add_circle_outline),
-              onPressed: () => _addHolding(context, data),
-            ),
+        const SectionHeader('Credit cards'),
+        if (data.cards.isEmpty)
+          const _Hint(
+            'Card purchases count as spending when they happen. Paying the '
+            'bill later is not counted again.',
+          )
+        else
+          _Wallet(
+            cards: [
+              for (final card in data.cards)
+                (
+                  card.id,
+                  InstrumentPreviewData.ofCard(card),
+                  InstrumentDetailScreen.card(card.id),
+                ),
+            ],
           ),
-          if (data.portfolio.holdings.isEmpty)
-            const _Hint(
-              'Track funds, stocks, deposits and gold. Holdings can stay '
-              'independent or be linked to a goal.',
-            ),
-          for (final holding in data.portfolio.holdings)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _HoldingTile(holding: holding),
-            ),
-        ],
-      );
-    },
+        SectionHeader(
+          'Investments',
+          trailing: IconButton(
+            tooltip: 'Add investment',
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: () => _addHolding(context),
+          ),
+        ),
+        if (data.portfolio.holdings.isEmpty)
+          const _Hint(
+            'Track funds, stocks, deposits and gold: what you put in, what '
+            'they are worth and what they returned.',
+          ),
+        for (final holding in data.portfolio.holdings)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _HoldingTile(holding: holding),
+          ),
+      ],
+    ),
   );
 
-  static Future<void> _addHolding(
-    BuildContext context,
-    AccountsData data,
-  ) async {
+  static Future<void> _addHolding(BuildContext context) async {
     final services = context.read<AppServices>();
     const currency = Money.defaultCurrency;
     final values = await showFormSheet(
@@ -160,13 +153,6 @@ class AccountsScreen extends StatelessWidget {
           allowZero: true,
           showSymbol: false,
         ),
-        ChoiceSpec<String>(
-          'dividendAccount',
-          'Dividends are paid into',
-          options: {
-            for (final account in data.accounts) account.id: account.label,
-          },
-        ),
       ],
     );
     if (values == null || !context.mounted) return;
@@ -179,7 +165,6 @@ class AccountsScreen extends StatelessWidget {
         units: values['units'] as double? ?? 0,
         investedMinor: values['invested'] as int? ?? 0,
         currentValueMinor: values['value'] as int?,
-        dividendAccountId: values['dividendAccount'] as String?,
       ),
     );
   }
@@ -200,76 +185,6 @@ class _Hint extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _NetCard extends StatelessWidget {
-  const _NetCard({required this.data, required this.currency});
-
-  final AccountsData data;
-  final String currency;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return AppCard(
-      color: theme.colorScheme.primaryContainer,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Net position', style: theme.textTheme.labelLarge),
-          const SizedBox(height: 4),
-          Text(
-            Money.format(data.netMinor(currency), currency, whole: true),
-            style: theme.textTheme.headlineMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: StatTile(
-                  label: 'Cash & bank',
-                  value: Money.format(
-                    data.cashMinor(currency),
-                    currency,
-                    compact: true,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: StatTile(
-                  label: 'Investments',
-                  value: Money.format(
-                    data.investedValueMinor(currency),
-                    currency,
-                    compact: true,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: StatTile(
-                  label: 'Owed on cards',
-                  value: Money.format(
-                    data.outstandingMinor(currency),
-                    currency,
-                    compact: true,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (data.hasUnknownBalance(currency)) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Balances that are not set yet are left out.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
 }
 
 /// One of the two ways into the setup.

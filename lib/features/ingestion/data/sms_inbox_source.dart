@@ -20,7 +20,7 @@ abstract class SmsGateway {
 }
 
 /// Reads the device's SMS inbox, so existing and newly received messages
-/// reach the review queue without being pasted.
+/// reach the inbox without being pasted.
 ///
 /// The checkpoint timestamp makes every sync incremental. The first sync
 /// reaches back [initialWindow], which the user picks.
@@ -64,5 +64,28 @@ class SmsInboxSource extends MessageSource {
         _clock.nowUtc().subtract(initialWindow ?? Duration.zero);
     final messages = await gateway.readInbox(sinceUtc: since, limit: batchSize);
     return FetchResult(messages);
+  }
+
+  /// Upper bound of inbox pages read by [reread].
+  static const int maxRereadPages = 20;
+
+  @override
+  Future<List<SourceMessage>> reread(DateTime sinceUtc) async {
+    final seen = <String>{};
+    final messages = <SourceMessage>[];
+    var since = sinceUtc;
+    for (var page = 0; page < maxRereadPages; page++) {
+      final batch = await gateway.readInbox(sinceUtc: since, limit: batchSize);
+      var added = 0;
+      for (final message in batch) {
+        if (seen.add(message.nativeId)) {
+          messages.add(message);
+          added++;
+        }
+      }
+      if (batch.length < batchSize || added == 0) break;
+      since = batch.last.receivedAtUtc;
+    }
+    return messages;
   }
 }

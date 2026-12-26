@@ -1,12 +1,9 @@
 import '../../../core/storage/collections.dart';
 import '../../../core/storage/document_store.dart';
-import '../../goals/application/goal_service.dart';
-import '../../goals/domain/goal_funding_records.dart';
 import '../domain/investment_holding.dart';
 
-/// Persistence of holdings, their valuation history and dividends. Goals
-/// read holding values through [HoldingValueSource]; they never keep a copy.
-class InvestmentRepository implements HoldingValueSource {
+/// Persistence of holdings, their valuation history and dividends.
+class InvestmentRepository {
   InvestmentRepository(this._store, this._collections);
 
   final DocumentStore _store;
@@ -81,17 +78,4 @@ class InvestmentRepository implements HoldingValueSource {
       }
     }
   }
-
-  @override
-  Future<Map<String, HoldingValue>> holdingValues(StoreReader reader) async => {
-    for (final holding in await holdings(reader))
-      holding.id: HoldingValue(
-        holdingId: holding.id,
-        name: holding.name,
-        currency: holding.currency,
-        units: holding.units,
-        currentValueMinor: holding.currentValueMinor,
-        costBasisMinor: holding.costBasisMinor,
-      ),
-  };
 }

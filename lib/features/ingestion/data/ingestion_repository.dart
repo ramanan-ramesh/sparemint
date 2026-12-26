@@ -5,8 +5,9 @@ import '../domain/merchant_rules.dart';
 import '../domain/review_models.dart';
 import '../domain/source_checkpoint.dart';
 
-/// Persistence for the ingestion state: checkpoints, the review queue,
-/// failure markers, the recent-activity cache, merchants and rules.
+/// Persistence for the ingestion state: checkpoints, the queue of
+/// transactions waiting for a category, the recent-activity cache,
+/// merchants and rules.
 class IngestionRepository {
   IngestionRepository(this._store, this._collections);
 
@@ -35,15 +36,16 @@ class IngestionRepository {
         ),
       );
 
-  // --------------------------------------------------------- review queue
+  // ---------------------------------------------- waiting for a category
 
+  /// Newest first.
   Future<List<PendingReviewItem>> pending([StoreReader? reader]) async {
     final documents = await (reader ?? _store).list(
       _collections.pendingReviews,
     );
     return documents.map(PendingReviewItem.fromJson).toList()..sort((a, b) {
-      final byReason = a.reason.index.compareTo(b.reason.index);
-      return byReason != 0 ? byReason : b.occurredAt.compareTo(a.occurredAt);
+      final byDate = b.occurredAt.compareTo(a.occurredAt);
+      return byDate != 0 ? byDate : a.id.compareTo(b.id);
     });
   }
 
@@ -57,27 +59,6 @@ class IngestionRepository {
 
   void deletePending(StoreTransaction tx, String id) =>
       tx.delete(_collections.pendingReviews, id);
-
-  // ------------------------------------------------------------- failures
-
-  Future<List<ProcessingFailure>> failures([StoreReader? reader]) async {
-    final documents = await (reader ?? _store).list(
-      _collections.processingFailures,
-    );
-    return documents.map(ProcessingFailure.fromJson).toList()
-      ..sort((a, b) => b.receivedAtUtc.compareTo(a.receivedAtUtc));
-  }
-
-  Future<ProcessingFailure?> failure(String id, StoreReader reader) async {
-    final document = await reader.get(_collections.processingFailures, id);
-    return document == null ? null : ProcessingFailure.fromJson(document);
-  }
-
-  void putFailure(StoreTransaction tx, ProcessingFailure failure) =>
-      tx.set(_collections.processingFailures, failure.id, failure.toJson());
-
-  void deleteFailure(StoreTransaction tx, String id) =>
-      tx.delete(_collections.processingFailures, id);
 
   // ------------------------------------------------------ recent activity
 
@@ -151,6 +132,9 @@ class IngestionRepository {
       _store.runTransaction((tx) async => putRule(tx, rule));
 
   Future<void> deleteRule(String id) => _store.runTransaction(
-    (tx) async => tx.delete(_collections.categoryRules, id),
+    (tx) async => deleteRuleIn(tx, id),
   );
+
+  void deleteRuleIn(StoreTransaction tx, String id) =>
+      tx.delete(_collections.categoryRules, id);
 }

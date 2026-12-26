@@ -244,16 +244,16 @@ void authenticationTests() {
         verified: false,
       );
       await FirebaseEmulatorHelper.createUser(other, _password);
-      final ownerGoal = firestore
-          .collection(Collections(ownerUid).goals)
+      final ownerDocument = firestore
+          .collection(Collections(ownerUid).accounts)
           .doc('g');
 
       await emulator.signInWithEmailAndPassword(
         email: owner,
         password: _password,
       );
-      await ownerGoal.set({'name': 'Trip'});
-      expect((await ownerGoal.get(server)).data(), {'name': 'Trip'});
+      await ownerDocument.set({'name': 'Trip'});
+      expect((await ownerDocument.get(server)).data(), {'name': 'Trip'});
       await expectLater(
         firestore
             .collection(UserProfileRepository.collection)
@@ -268,7 +268,7 @@ void authenticationTests() {
         password: _password,
       );
       await expectLater(
-        ownerGoal.get(server),
+        ownerDocument.get(server),
         throwsA(isA<FirebaseException>()),
         reason: 'other users cannot read it',
       );
@@ -277,11 +277,11 @@ void authenticationTests() {
         email: pending,
         password: _password,
       )).user!;
-      final pendingGoal = firestore
-          .collection(Collections(pendingUser.uid).goals)
+      final pendingDocument = firestore
+          .collection(Collections(pendingUser.uid).accounts)
           .doc('g');
       await expectLater(
-        pendingGoal.set({'name': 'Early'}),
+        pendingDocument.set({'name': 'Early'}),
         throwsA(isA<FirebaseException>()),
         reason: 'unverified users cannot write even their own data',
       );
@@ -290,8 +290,8 @@ void authenticationTests() {
       await FirebaseEmulatorHelper.verifyEmail(pending);
       await pendingUser.reload();
       await emulator.currentUser!.getIdToken(true);
-      await pendingGoal.set({'name': 'Now'});
-      expect((await pendingGoal.get(server)).data(), {'name': 'Now'});
+      await pendingDocument.set({'name': 'Now'});
+      expect((await pendingDocument.get(server)).data(), {'name': 'Now'});
     });
   });
 }

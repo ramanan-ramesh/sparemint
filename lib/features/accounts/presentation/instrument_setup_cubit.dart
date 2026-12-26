@@ -4,13 +4,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/app_services.dart';
 import '../../../core/money.dart';
 import '../domain/bank_account.dart';
-import '../domain/billing_cycle.dart';
 import '../domain/credit_card.dart';
 import '../domain/instrument_identifier.dart';
 
 enum InstrumentKind { bankAccount, creditCard }
 
-enum SetupStep { institution, number, accountType, amount, billing, review }
+enum SetupStep { institution, number, accountType, review }
 
 enum SetupStatus { editing, saving, saved }
 
@@ -29,11 +28,6 @@ class InstrumentDraft extends Equatable {
     this.identifier,
     this.accountKind,
     this.currency = Money.defaultCurrency,
-    this.amountMinor,
-    this.balanceStatus = BalanceStatus.known,
-    this.creditLimitMinor,
-    this.billing = const BillingCycleDetails(),
-    this.billingDeferred = false,
     this.status = SetupStatus.editing,
     this.error,
   });
@@ -53,15 +47,6 @@ class InstrumentDraft extends Equatable {
   final InstrumentIdentifier? identifier;
   final AccountKind? accountKind;
   final String currency;
-
-  /// Balance of an account or amount owed on a card; null while not given.
-  final int? amountMinor;
-  final BalanceStatus balanceStatus;
-  final int? creditLimitMinor;
-  final BillingCycleDetails billing;
-
-  /// The user chose to set the billing cycle up later.
-  final bool billingDeferred;
   final SetupStatus status;
 
   /// Why the last attempt to continue or save did not go through.
@@ -79,16 +64,9 @@ class InstrumentDraft extends Equatable {
           SetupStep.institution,
           SetupStep.number,
           SetupStep.accountType,
-          SetupStep.amount,
           SetupStep.review,
         ]
-      : const [
-          SetupStep.institution,
-          SetupStep.number,
-          SetupStep.amount,
-          SetupStep.billing,
-          SetupStep.review,
-        ];
+      : const [SetupStep.institution, SetupStep.number, SetupStep.review];
 
   bool applies(SetupStep step) =>
       !(step == SetupStep.number && isCash && identifier == null);
@@ -110,17 +88,7 @@ class InstrumentDraft extends Equatable {
                 : 'Enter the card number or its last 4 digits.'
           : null,
     SetupStep.accountType =>
-      accountKind == null ? 'Choose the type of account.' : null,
-    SetupStep.amount =>
-      balanceStatus != BalanceStatus.unknown && amountMinor == null
-          ? 'Enter an amount, or choose "Not sure yet".'
-          : null,
-    SetupStep.billing =>
-      !billing.isConfigured &&
-              !billingDeferred &&
-              (billing.statementDay != null || billing.paymentDueDay != null)
-          ? 'Pick both days, or set this up later.'
-          : null,
+      isBank && accountKind == null ? 'Choose the type of account.' : null,
     SetupStep.review => null,
   };
 
@@ -132,11 +100,6 @@ class InstrumentDraft extends Equatable {
     Object? identifier = _keep,
     Object? accountKind = _keep,
     String? currency,
-    Object? amountMinor = _keep,
-    BalanceStatus? balanceStatus,
-    Object? creditLimitMinor = _keep,
-    BillingCycleDetails? billing,
-    bool? billingDeferred,
     SetupStatus? status,
     String? error,
   }) => InstrumentDraft(
@@ -153,15 +116,6 @@ class InstrumentDraft extends Equatable {
         ? this.accountKind
         : accountKind as AccountKind?,
     currency: currency ?? this.currency,
-    amountMinor: identical(amountMinor, _keep)
-        ? this.amountMinor
-        : amountMinor as int?,
-    balanceStatus: balanceStatus ?? this.balanceStatus,
-    creditLimitMinor: identical(creditLimitMinor, _keep)
-        ? this.creditLimitMinor
-        : creditLimitMinor as int?,
-    billing: billing ?? this.billing,
-    billingDeferred: billingDeferred ?? this.billingDeferred,
     status: status ?? this.status,
     // An error describes one attempt; any further change clears it.
     error: error,
@@ -178,11 +132,6 @@ class InstrumentDraft extends Equatable {
     identifier,
     accountKind,
     currency,
-    amountMinor,
-    balanceStatus,
-    creditLimitMinor,
-    billing,
-    billingDeferred,
     status,
     error,
   ];
@@ -240,8 +189,6 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
         identifier: account.identifier,
         accountKind: account.kind,
         currency: account.currency,
-        amountMinor: account.hasKnownBalance ? account.balanceMinor : null,
-        balanceStatus: account.balanceStatus,
       );
 
   static InstrumentDraft _draftOfCard(CreditCard card) => InstrumentDraft(
@@ -253,11 +200,6 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
     cardName: card.name,
     identifier: card.identifier,
     currency: card.currency,
-    amountMinor: card.hasKnownBalance ? card.outstandingMinor : null,
-    balanceStatus: card.balanceStatus,
-    creditLimitMinor: card.creditLimitMinor,
-    billing: card.billingCycle,
-    billingDeferred: !card.billingCycle.isConfigured,
   );
 
   bool get _locked => state.status != SetupStatus.editing;
@@ -305,39 +247,6 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
   void setCurrency(String currency) {
     if (state.isEditing) return;
     _change(state.copyWith(currency: currency));
-  }
-
-  void setAmount(int? amountMinor) => _change(
-    state.copyWith(
-      amountMinor: amountMinor,
-      balanceStatus: state.balanceStatus == BalanceStatus.unknown
-          ? BalanceStatus.known
-          : null,
-    ),
-  );
-
-  void setBalanceStatus(BalanceStatus status) => _change(
-    state.copyWith(
-      balanceStatus: status,
-      amountMinor: status == BalanceStatus.unknown ? null : _keep,
-    ),
-  );
-
-  void setCreditLimit(int? limitMinor) =>
-      _change(state.copyWith(creditLimitMinor: limitMinor));
-
-  void setBilling(BillingCycleDetails billing) =>
-      _change(state.copyWith(billing: billing, billingDeferred: false));
-
-  /// "I'll configure this later": clears the days and moves on.
-  void deferBilling() {
-    _change(
-      state.copyWith(
-        billing: const BillingCycleDetails(),
-        billingDeferred: true,
-      ),
-    );
-    next();
   }
 
   /// Moves on when the current step is complete, otherwise reports what is
@@ -400,7 +309,7 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
     try {
       await (draft.isBank ? _saveAccount(draft) : _saveCard(draft));
       emit(draft.copyWith(status: SetupStatus.saved));
-    } catch (_) {
+    } on Object {
       emit(
         draft.copyWith(
           status: SetupStatus.editing,
@@ -427,9 +336,6 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
               draft.identifier?.entryMode ?? AccountNumberEntryMode.lastFour,
           kind: kind,
           currency: draft.currency,
-          balanceMinor: draft.amountMinor ?? 0,
-          balanceStatus: draft.balanceStatus,
-          balanceUpdatedAt: draft.amountMinor == null ? null : now,
           createdAt: now,
           updatedAt: now,
         ),
@@ -439,9 +345,6 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
     final renamed =
         draft.institution != before.institution ||
         draft.accountKind != before.accountKind;
-    final amountChanged =
-        draft.amountMinor != before.amountMinor ||
-        draft.balanceStatus != before.balanceStatus;
     return _services.accounts.updateAccount(
       original.id,
       (current) => current.copyWith(
@@ -462,11 +365,6 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
             ? draft.identifier
             : null,
         kind: draft.accountKind != before.accountKind ? kind : null,
-        balanceMinor: amountChanged ? draft.amountMinor : null,
-        balanceStatus: amountChanged ? draft.balanceStatus : null,
-        balanceUpdatedAt: amountChanged && draft.amountMinor != null
-            ? now
-            : null,
         updatedAt: now,
       ),
     );
@@ -486,20 +384,12 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
           maskedNumber: draft.identifier!.masked,
           numberEntryMode: draft.identifier!.entryMode,
           currency: draft.currency,
-          outstandingMinor: draft.amountMinor ?? 0,
-          balanceStatus: draft.balanceStatus,
-          creditLimitMinor: draft.creditLimitMinor,
-          billingCycle: draft.billing,
           createdAt: now,
           updatedAt: now,
         ),
       );
     }
     final before = _original;
-    final amountChanged =
-        draft.amountMinor != before.amountMinor ||
-        draft.balanceStatus != before.balanceStatus;
-    final limitChanged = draft.creditLimitMinor != before.creditLimitMinor;
     return _services.accounts.updateCard(
       original.id,
       (current) => current.copyWith(
@@ -513,13 +403,6 @@ class InstrumentSetupCubit extends Cubit<InstrumentDraft> {
         identifier: draft.identifier != before.identifier
             ? draft.identifier
             : null,
-        outstandingMinor: amountChanged ? draft.amountMinor : null,
-        balanceStatus: amountChanged ? draft.balanceStatus : null,
-        creditLimitMinor: limitChanged
-            ? draft.creditLimitMinor
-            : current.creditLimitMinor,
-        replaceCreditLimit: true,
-        billingCycle: draft.billing != before.billing ? draft.billing : null,
         updatedAt: now,
       ),
     );

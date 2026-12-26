@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sparemint/features/accounts/domain/credit_card.dart';
 import 'package:sparemint/features/events/domain/financial_aggregate.dart';
+import 'package:sparemint/features/events/domain/financial_event_index_entry.dart';
 import 'package:sparemint/features/events/domain/financial_event_type.dart';
 
 import '../support/test_store.dart';
@@ -14,143 +14,33 @@ void main() {
     await h.seedInstruments();
   });
 
-  group('credit cards', () {
-    test('a purchase is spending once and a bill payment is not', () async {
-      await h.apply(
-        h.entry(
+  group('spending', () {
+    test(
+      'a purchase counts once, in its category and for its merchant',
+      () async {
+        final purchase = h.entry(
           FinancialEventType.creditCardPurchase,
-          500000,
+          120000,
           creditCardId: 'card',
           categoryId: 'shopping',
-        ),
-      );
-      await h.apply(
-        h.entry(
-          FinancialEventType.creditCardBillPayment,
-          500000,
-          accountId: 'bank',
-          creditCardId: 'card',
-        ),
-      );
+          merchantId: 'amazon',
+          fingerprint: 'same',
+        );
+        await h.apply(purchase);
+        await h.apply(purchase);
 
-      final month = await h.month();
-      expect(month.expense, 500000);
-      expect(month.metric(Metrics.cardPaymentTotal), 500000);
-      expect(month.dimension(Metrics.expenseCategoryPrefix), {
-        'shopping': 500000,
-      });
-      expect(await h.outstanding(), 0);
-      expect(await h.balance('bank'), 10000000 - 500000);
-    });
+        final month = await h.month();
+        expect(month.expense, 120000);
+        expect(month.dimension(Metrics.expenseCategoryPrefix), {
+          'shopping': 120000,
+        });
+        expect(month.dimension(Metrics.expenseMerchantPrefix), {
+          'amazon': 120000,
+        });
+      },
+    );
 
-    test('applying the same event twice changes nothing', () async {
-      final purchase = h.entry(
-        FinancialEventType.creditCardPurchase,
-        120000,
-        creditCardId: 'card',
-        fingerprint: 'same',
-      );
-      await h.apply(purchase);
-      await h.apply(purchase);
-
-      expect((await h.month()).expense, 120000);
-      expect(await h.outstanding(), 120000);
-    });
-
-    test('partial payments settle a statement step by step', () async {
-      await h.accounts.saveStatement(
-        CreditCardStatement(
-          id: 'stmt',
-          creditCardId: 'card',
-          statementDate: DateTime.utc(2026, 12, 5),
-          dueDate: DateTime.utc(2026, 12, 25),
-          totalDueMinor: 500000,
-          minimumDueMinor: 25000,
-          currency: 'INR',
-        ),
-      );
-      await h.apply(
-        h.entry(
-          FinancialEventType.creditCardPurchase,
-          500000,
-          creditCardId: 'card',
-          at: DateTime.utc(2026, 12, 1),
-        ),
-      );
-      Future<CreditCardStatement> statement() async =>
-          (await h.accounts.statements()).single;
-
-      await h.apply(
-        h.entry(
-          FinancialEventType.creditCardBillPayment,
-          200000,
-          accountId: 'bank',
-          creditCardId: 'card',
-        ),
-      );
-      expect(
-        (await statement()).statusAt(h.clock.nowUtc()),
-        StatementStatus.partiallyPaid,
-      );
-      expect((await statement()).remainingMinor, 300000);
-      expect(await h.outstanding(), 300000);
-
-      await h.apply(
-        h.entry(
-          FinancialEventType.creditCardBillPayment,
-          300000,
-          accountId: 'bank',
-          creditCardId: 'card',
-        ),
-      );
-      expect(
-        (await statement()).statusAt(h.clock.nowUtc()),
-        StatementStatus.paid,
-      );
-      expect(await h.outstanding(), 0);
-      expect((await h.month()).expense, 500000);
-    });
-
-    test('bank debit and issuer confirmation settle the card once', () async {
-      await h.apply(
-        h.entry(
-          FinancialEventType.creditCardPurchase,
-          400000,
-          creditCardId: 'card',
-        ),
-      );
-      final bankLeg = await h.apply(
-        h.entry(
-          FinancialEventType.creditCardBillPayment,
-          400000,
-          accountId: 'bank',
-          creditCardId: 'card',
-          fingerprint: 'bank-leg',
-        ),
-      );
-      final cardLeg = await h.apply(
-        h.entry(
-          FinancialEventType.creditCardBillPayment,
-          400000,
-          creditCardId: 'card',
-          fingerprint: 'card-leg',
-          at: h.clock.nowUtc().add(const Duration(hours: 20)),
-        ),
-      );
-
-      expect(bankLeg.appliesToLiability, isTrue);
-      expect(cardLeg.appliesToLiability, isFalse);
-      expect(cardLeg.reconciliationGroupId, isNotNull);
-      expect(await h.outstanding(), 0);
-      expect(await h.balance('bank'), 10000000 - 400000);
-      expect((await h.month()).metric(Metrics.cardPaymentTotal), 400000);
-
-      await h.store.runTransaction((tx) => h.processor.reverse(tx, 'bank-leg'));
-      expect(await h.outstanding(), 0, reason: 'issuer leg takes over');
-      expect(await h.balance('bank'), 10000000);
-    });
-
-    test('a refund offsets spending and is not income', () async {
+    test('a refund offsets spending in its category', () async {
       await h.apply(
         h.entry(
           FinancialEventType.creditCardPurchase,
@@ -172,12 +62,12 @@ void main() {
 
       final month = await h.month();
       expect(month.expense, 200000);
-      expect(month.income, 0);
-      expect(month.metric(Metrics.refundTotal), 100000);
+      expect(month.dimension(Metrics.expenseCategoryPrefix), {
+        'shopping': 200000,
+      });
       expect(month.dimension(Metrics.expenseMerchantPrefix), {
         'amazon': 200000,
       });
-      expect(await h.outstanding(), 200000);
     });
 
     test('fees and interest are spending', () async {
@@ -198,49 +88,25 @@ void main() {
         ),
       );
       expect((await h.month()).expense, 70000);
-      expect(await h.outstanding(), 70000);
     });
-  });
 
-  group('bank accounts', () {
-    test('transfers between own accounts are not spending or income', () async {
+    test('a split counts each part in its own category', () async {
       await h.apply(
-        h.entry(
-          FinancialEventType.internalTransfer,
-          1500000,
-          accountId: 'bank',
-          counterAccountId: 'bank2',
-        ),
+        h
+            .entry(FinancialEventType.bankDebit, 80000, accountId: 'bank')
+            .copyWith(categorySplits: {'groceries': 50000, 'health': 30000}),
       );
       final month = await h.month();
-      expect(month.expense, 0);
-      expect(month.income, 0);
-      expect(month.metric(Metrics.transferInternal), 1500000);
-      expect(await h.balance('bank'), 10000000 - 1500000);
-      expect(await h.balance('bank2'), 5000000 + 1500000);
+      expect(month.expense, 80000);
+      expect(month.dimension(Metrics.expenseCategoryPrefix), {
+        'groceries': 50000,
+        'health': 30000,
+      });
     });
 
-    test('a cash withdrawal moves money to the cash wallet', () async {
-      final wallet = await h.store.runTransaction(
-        (tx) => h.accounts.ensureCashWallet(tx, 'INR', h.clock.nowUtc()),
-      );
-      await h.apply(
-        h.entry(
-          FinancialEventType.cashWithdrawal,
-          200000,
-          accountId: 'bank',
-          counterAccountId: wallet,
-        ),
-      );
-      expect((await h.month()).expense, 0);
-      expect(await h.balance('bank'), 10000000 - 200000);
-      expect(await h.balance(wallet), 200000);
-    });
-
-    test('salary is income and a debit is spending', () async {
-      await h.apply(
-        h.entry(FinancialEventType.salary, 9000000, accountId: 'bank'),
-      );
+    test('nothing is kept on the account or card it was paid with', () async {
+      final account = await h.store.get(h.collections.accounts, 'bank');
+      final card = await h.store.get(h.collections.creditCards, 'card');
       await h.apply(
         h.entry(
           FinancialEventType.bankDebit,
@@ -249,55 +115,42 @@ void main() {
           categoryId: 'food',
         ),
       );
-      final month = await h.month();
-      expect(month.income, 9000000);
-      expect(month.expense, 45000);
-      expect(month.savingsRate, closeTo(0.995, 0.0001));
-      expect(month.metric(Metrics.cashflowIn), 9000000);
-      expect(month.metric(Metrics.cashflowOut), 45000);
+      await h.apply(
+        h.entry(
+          FinancialEventType.creditCardPurchase,
+          90000,
+          creditCardId: 'card',
+          categoryId: 'food',
+        ),
+      );
+
+      expect(await h.store.get(h.collections.accounts, 'bank'), account);
+      expect(await h.store.get(h.collections.creditCards, 'card'), card);
+      expect(account!.keys, isNot(contains('balanceMinor')));
+      expect(card!.keys, isNot(contains('outstandingMinor')));
     });
   });
 
   group('investments', () {
     test('a contribution is an asset movement, not spending', () async {
       await h.apply(
-        h.entry(
-          FinancialEventType.investmentContribution,
-          1000000,
-          accountId: 'bank',
-        ),
+        h.entry(FinancialEventType.investmentContribution, 1000000),
       );
       final month = await h.month();
       expect(month.expense, 0);
       expect(month.metric(Metrics.investmentContributionTotal), 1000000);
-      expect(await h.balance('bank'), 10000000 - 1000000);
     });
 
-    test('a cash dividend is investment income counted once', () async {
+    test('a dividend is part of the return, paid out or reinvested', () async {
+      await h.apply(h.entry(FinancialEventType.dividend, 250000));
       await h.apply(
-        h.entry(FinancialEventType.dividend, 250000, accountId: 'bank'),
+        h.entry(FinancialEventType.dividend, 100000, dividendReinvested: true),
       );
       final month = await h.month();
-      expect(month.income, 250000);
-      expect(month.dimension(Metrics.incomeTypePrefix), {'dividend': 250000});
+      expect(month.expense, 0);
       expect(month.metric(Metrics.investmentDividendCash), 250000);
-      expect(month.investmentReturns, 250000);
-      expect(await h.balance('bank'), 10000000 + 250000);
-    });
-
-    test('a reinvested dividend is neither cash nor income', () async {
-      await h.apply(
-        h.entry(
-          FinancialEventType.dividend,
-          250000,
-          accountId: 'bank',
-          dividendReinvested: true,
-        ),
-      );
-      final month = await h.month();
-      expect(month.income, 0);
-      expect(month.metric(Metrics.investmentDividendReinvested), 250000);
-      expect(await h.balance('bank'), 10000000);
+      expect(month.metric(Metrics.investmentDividendReinvested), 100000);
+      expect(month.investmentReturns, 350000);
     });
   });
 
@@ -324,36 +177,46 @@ void main() {
       expect(month.dimension(Metrics.expenseCategoryPrefix), {
         'groceries': 80000,
       });
-      expect(await h.balance('bank'), 10000000 - 80000);
     });
 
-    test('reclassifying a debit as a transfer removes the spending', () async {
+    test('reversing an expense takes it out of every total', () async {
       await h.apply(
         h.entry(
           FinancialEventType.bankDebit,
           700000,
           accountId: 'bank',
+          categoryId: 'rent',
+          merchantId: 'landlord',
           fingerprint: 'not-spend',
         ),
       );
       await h.store.runTransaction(
-        (tx) => h.processor.correct(
-          tx,
-          'not-spend',
-          (current) => current.copyWith(
-            eventType: FinancialEventType.internalTransfer,
-            counterAccountId: 'bank2',
-          ),
-        ),
+        (tx) => h.processor.reverse(tx, 'not-spend'),
       );
-      final month = await h.month();
-      expect(month.expense, 0);
-      expect(
-        month.metrics.keys.where((key) => key.startsWith('expense.')),
-        isEmpty,
-      );
-      expect(await h.balance('bank2'), 5000000 + 700000);
+      expect((await h.month()).metrics, isEmpty);
+      expect((await h.indexEntries()).single.isApplied, isFalse);
     });
+  });
+
+  test('events of types that are no longer tracked change nothing', () async {
+    for (final type in [
+      'salary',
+      'internalTransfer',
+      'creditCardBillPayment',
+    ]) {
+      final entry = FinancialEventIndexEntry.fromJson({
+        'id': 'old-$type',
+        'occurredAt': '2026-12-10T10:00:00.000Z',
+        'amountMinor': 500000,
+        'currency': 'INR',
+        'eventType': type,
+        'accountId': 'bank',
+        'goalId': 'a-goal',
+      });
+      expect(entry.eventType, FinancialEventType.unknown);
+      await h.apply(entry);
+    }
+    expect((await h.month()).metrics, isEmpty);
   });
 
   test('currencies are aggregated separately', () async {

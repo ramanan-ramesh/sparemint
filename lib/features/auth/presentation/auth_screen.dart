@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../shared/widgets/components.dart';
@@ -100,10 +102,12 @@ class _AuthScreenState extends State<AuthScreen>
     if (!_formKey.currentState!.validate()) return;
     final email = _email.text;
     final password = _password.text;
-    _run(
-      () => _registering
-          ? widget.auth.register(email, password)
-          : widget.auth.signInWithEmail(email, password),
+    unawaited(
+      _run(
+        () => _registering
+            ? widget.auth.register(email, password)
+            : widget.auth.signInWithEmail(email, password),
+      ),
     );
   }
 
@@ -116,9 +120,11 @@ class _AuthScreenState extends State<AuthScreen>
       });
       return;
     }
-    _run(
-      () => widget.auth.sendPasswordReset(email),
-      notice: 'If an account exists for $email, a reset link is on its way.',
+    unawaited(
+      _run(
+        () => widget.auth.sendPasswordReset(email),
+        notice: 'If an account exists for $email, a reset link is on its way.',
+      ),
     );
   }
 

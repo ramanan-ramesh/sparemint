@@ -63,7 +63,7 @@ class DocumentStore implements StoreReader {
   final Queue<Completer<void>> _waiting = Queue<Completer<void>>();
   bool _busy = false;
 
-  /// Loads [collections] (full paths such as `users/<uid>/goals`). [marker]
+  /// Loads [collections] (full paths such as `users/<uid>/accounts`). [marker]
   /// is a document path outside them that the store may overwrite.
   static Future<DocumentStore> open(
     FirebaseFirestore firestore,

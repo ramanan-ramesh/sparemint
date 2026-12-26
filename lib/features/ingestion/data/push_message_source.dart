@@ -20,7 +20,7 @@ class PushMessageSource extends MessageSource {
     this.providerAccountId = 'device',
   });
 
-  static const int _retryCacheSize = 50;
+  static const int _rereadCacheSize = 50;
 
   @override
   final String sourceId;
@@ -82,7 +82,7 @@ class PushMessageSource extends MessageSource {
         _recent[message.nativeId] = message;
         _queue.remove(message);
       }
-      while (_recent.length > _retryCacheSize) {
+      while (_recent.length > _rereadCacheSize) {
         _recent.remove(_recent.keys.first);
       }
     }
@@ -93,9 +93,11 @@ class PushMessageSource extends MessageSource {
     );
   }
 
-  /// Available only while the message is still held in memory.
+  /// Only processed messages still held in memory can be read again.
   @override
-  Future<SourceMessage?> fetchByNativeId(String nativeId) async =>
-      _recent[nativeId] ??
-      _queue.where((message) => message.nativeId == nativeId).firstOrNull;
+  Future<List<SourceMessage>> reread(DateTime sinceUtc) async =>
+      _recent.values
+          .where((message) => !message.receivedAtUtc.isBefore(sinceUtc))
+          .toList()
+        ..sort((a, b) => a.receivedAtUtc.compareTo(b.receivedAtUtc));
 }

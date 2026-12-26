@@ -1,18 +1,14 @@
 import '../../../core/money.dart';
 import '../../../core/period.dart';
 import '../../events/domain/financial_aggregate.dart';
-import '../../goals/application/goal_service.dart';
-import '../../goals/domain/goal_status.dart';
 import '../../ingestion/domain/categories.dart';
 import 'salary.dart';
 
 enum InsightKind {
   spendingChange,
-  savingsRateChange,
   categoryTrend,
   salaryChange,
   spendingVsSalary,
-  goalAtRisk,
   investmentReturnChange,
   recurringExpense,
 }
@@ -46,7 +42,7 @@ class Insight {
 }
 
 /// Deterministic insight rules. Each rule is a pure function of aggregates,
-/// goal snapshots or salary history and returns null when its condition
+/// salary history or valuations and returns null when its condition
 /// does not hold. Nothing here predicts, learns or advises.
 class InsightRules {
   const InsightRules._();
@@ -103,38 +99,6 @@ class InsightRules {
         'current': current.expense,
         'previous': previous.expense,
         'changePercent': change * 100,
-      },
-    );
-  }
-
-  /// Savings rate of a quarter compared with the quarter before.
-  static Insight? savingsRateChange({
-    required String quarter,
-    required FinancialAggregate current,
-    required String previousQuarter,
-    required FinancialAggregate previous,
-  }) {
-    final now = current.savingsRate;
-    final before = previous.savingsRate;
-    if (now == null || before == null) return null;
-    final points = (now - before) * 100;
-    if (points.abs() < 1) return null;
-    final improved = points > 0;
-    return Insight(
-      id: 'savings-rate-$quarter',
-      kind: InsightKind.savingsRateChange,
-      tone: improved ? InsightTone.positive : InsightTone.warning,
-      title: improved ? 'Savings rate improved' : 'Savings rate dropped',
-      message:
-          'You kept ${(now * 100).toStringAsFixed(0)}% of your income in '
-          '${quarter.substring(5)} ${quarter.substring(0, 4)}, compared with '
-          '${(before * 100).toStringAsFixed(0)}% in '
-          '${previousQuarter.substring(5)} ${previousQuarter.substring(0, 4)}.',
-      formula: '(income - spending) / income, per quarter',
-      evidence: {
-        'currentRatePercent': now * 100,
-        'previousRatePercent': before * 100,
-        'changePoints': points,
       },
     );
   }
@@ -244,42 +208,6 @@ class InsightRules {
         'spendingAfter': spendAfter,
         'spendingGrowthPercent': spendingGrowth,
         'salaryGrowthPercent': salaryGrowth,
-      },
-    );
-  }
-
-  /// A goal with a deadline that the plan does not reach in time.
-  static Insight? goalAtRisk(GoalSnapshot snapshot) {
-    final shortfall = snapshot.projection.shortfallMinor;
-    if (snapshot.status != GoalStatus.atRisk &&
-        snapshot.status != GoalStatus.behindSchedule) {
-      return null;
-    }
-    if (shortfall == null || shortfall <= 0) return null;
-    final goal = snapshot.goal;
-    final requiredMonthly =
-        snapshot.projection.requiredMonthlyContributionMinor ?? 0;
-    return Insight(
-      id: 'goal-${goal.id}',
-      kind: InsightKind.goalAtRisk,
-      tone: InsightTone.warning,
-      title: '${goal.name} may miss its date',
-      message:
-          'At the planned ${Money.format(snapshot.projection.plannedMonthlyContributionMinor, goal.currency)} '
-          'per month, ${goal.name} is projected to be '
-          '${Money.format(shortfall, goal.currency, whole: true)} short on its target '
-          'date. Reaching it would take '
-          '${Money.format(requiredMonthly, goal.currency, whole: true)} per month.',
-      formula:
-          'target - (current funding + planned contributions until the '
-          'target date)',
-      evidence: {
-        'target': goal.targetMinor,
-        'funding': snapshot.funding.fundingValueMinor,
-        'projected': snapshot.projection.projectedValueAtDeadlineMinor ?? 0,
-        'shortfall': shortfall,
-        'requiredMonthly': requiredMonthly,
-        'plannedMonthly': snapshot.projection.plannedMonthlyContributionMinor,
       },
     );
   }

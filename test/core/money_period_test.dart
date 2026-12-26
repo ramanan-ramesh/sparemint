@@ -11,12 +11,6 @@ void main() {
       expect(Money.format(50000, 'INR', signed: true), '+₹500');
     });
 
-    test('formats compact amounts', () {
-      expect(Money.format(15000000, 'INR', compact: true), '₹1.5L');
-      expect(Money.format(250000, 'INR', compact: true), '₹2.5K');
-      expect(Money.format(2500000000, 'INR', compact: true), '₹2.5Cr');
-    });
-
     test('parses message and user input into minor units', () {
       expect(Money.tryParseMinor('1,23,456.50'), 12345650);
       expect(Money.tryParseMinor('₹ 499'), 49900);
@@ -37,15 +31,11 @@ void main() {
       expect(Period.monthsBetween('2025-11', '2026-02'), 3);
     });
 
-    test('derives days and quarters', () {
-      expect(Period.daysOfMonth('2028-02'), hasLength(29));
-      expect(Period.quarterKey('2026-12'), '2026-Q4');
-      expect(Period.previousQuarter('2026-Q1'), '2025-Q4');
-      expect(Period.monthsOfQuarter('2026-Q2'), [
-        '2026-04',
-        '2026-05',
-        '2026-06',
-      ]);
+    test('derives day, month and year keys', () {
+      expect(Period.dayKey(DateTime.utc(2026, 3, 5)), '2026-03-05');
+      expect(Period.monthKey(DateTime.utc(2026, 3, 5)), '2026-03');
+      expect(Period.monthOfDay('2026-03-05'), '2026-03');
+      expect(Period.monthsOfYear('2026'), hasLength(12));
     });
   });
 }

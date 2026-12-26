@@ -43,7 +43,7 @@ void firestoreRoundTripTests() {
 
       await expectLater(
         firestore
-            .collection(const Collections('someone-else').goals)
+            .collection(const Collections('someone-else').accounts)
             .get(const GetOptions(source: Source.server)),
         throwsA(isA<FirebaseException>()),
         reason: 'rules keep other users out',

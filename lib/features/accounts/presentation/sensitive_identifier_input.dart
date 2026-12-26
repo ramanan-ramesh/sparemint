@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -123,7 +125,7 @@ class _SensitiveIdentifierInputState extends State<SensitiveIdentifierInput> {
 
   void _setMode(AccountNumberEntryMode mode) {
     if (mode == _mode) return;
-    HapticFeedback.selectionClick();
+    unawaited(HapticFeedback.selectionClick());
     _wipe();
     setState(() {
       _mode = mode;

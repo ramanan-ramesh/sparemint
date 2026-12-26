@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -5,8 +7,6 @@ import '../features/accounts/presentation/accounts_cubit.dart';
 import '../features/accounts/presentation/accounts_screen.dart';
 import '../features/auth/domain/auth_service.dart';
 import '../features/auth/presentation/auth_gate.dart';
-import '../features/goals/presentation/goals_cubit.dart';
-import '../features/goals/presentation/goals_screen.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/ingestion/application/sms_auto_importer.dart';
 import '../features/ingestion/presentation/review_cubit.dart';
@@ -83,7 +83,7 @@ class SparemintApp extends StatelessWidget {
       _SessionScope(services: services, auth: auth);
 }
 
-/// Services and the read models of the five destinations live above the
+/// Services and the read models of the four destinations live above the
 /// navigator, so pushed detail screens share them.
 class _SessionScope extends StatelessWidget {
   const _SessionScope({required this.services, this.auth});
@@ -101,7 +101,6 @@ class _SessionScope extends StatelessWidget {
       providers: [
         BlocProvider(create: (_) => HomeCubit(services)),
         BlocProvider(create: (_) => ReviewCubit(services)),
-        BlocProvider(create: (_) => GoalsCubit(services)),
         BlocProvider(create: (_) => InsightsCubit(services)),
         BlocProvider(create: (_) => AccountsCubit(services)),
       ],
@@ -118,8 +117,8 @@ class _Destination {
   final IconData selectedIcon;
 }
 
-/// The five primary destinations: Home, Review, Goals, Insights, Accounts.
-/// A bottom bar on phones, a rail on wide windows.
+/// The four primary destinations: Home, Review, Insights, Accounts. A
+/// bottom bar on phones, a rail on wide windows.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -131,7 +130,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   static const List<_Destination> _destinations = [
     _Destination('Home', Icons.home_outlined, Icons.home_rounded),
     _Destination('Review', Icons.inbox_outlined, Icons.inbox_rounded),
-    _Destination('Goals', Icons.flag_outlined, Icons.flag_rounded),
     _Destination('Insights', Icons.insights_outlined, Icons.insights_rounded),
     _Destination(
       'Accounts',
@@ -148,13 +146,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _sms = context.read<AppServices>().smsImporter;
-    _enableSms();
+    unawaited(_enableSms());
   }
 
   Future<void> _enableSms() async {
     final sms = _sms;
     if (sms == null) return;
+    final services = context.read<AppServices>();
     await sms.enable();
+    // What waits may be settled by accounts, cards or rules added since.
+    unawaited(services.recheckReview());
     if (!mounted || !await sms.needsHistoryChoice() || !mounted) return;
     final window = await showDialog<Duration>(
       context: context,
@@ -166,7 +167,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
             child: Text(
               'How far back should Sparemint look for bank and card '
-              'messages to review? New messages are always picked up.',
+              'messages? New messages are always picked up.',
             ),
           ),
           for (final (label, days) in const [
@@ -190,13 +191,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _sms?.syncNow();
+    final sms = _sms;
+    if (state == AppLifecycleState.resumed && sms != null) {
+      unawaited(sms.syncNow());
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _sms?.dispose();
+    final sms = _sms;
+    if (sms != null) unawaited(sms.dispose());
     super.dispose();
   }
 
@@ -222,7 +227,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       children: [
         HomeScreen(onNavigate: _select),
         const ReviewScreen(),
-        const GoalsScreen(),
         const InsightsScreen(),
         const AccountsScreen(),
       ],
@@ -271,13 +275,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ],
             )
           : body,
-      floatingActionButton: _index == 2
-          ? FloatingActionButton.extended(
-              onPressed: () => FundingActions.editGoal(context),
-              icon: const Icon(Icons.add),
-              label: const Text('New goal'),
-            )
-          : null,
+
       bottomNavigationBar: wide
           ? null
           : NavigationBar(
