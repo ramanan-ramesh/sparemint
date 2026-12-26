@@ -1,8 +1,9 @@
 # Sparemint
 
-A personal finance companion built with Flutter. It tracks spending and income, goals and
-general savings, investments and their returns, salary history, and reconciles credit cards
-and bank accounts, without keeping a transaction ledger.
+An expense tracker built with Flutter. It tracks what you spend, by category, from bank, card
+and UPI alerts, with investment holdings and salary history alongside, without keeping a
+transaction ledger. Only spending that has a category is counted: nothing tracks what an
+account holds or what a card owes, and nothing has to be accounted for.
 
 All categorisation, classification and insights are deterministic rules and arithmetic.
 There is no AI or machine learning involved. Data is stored in Cloud Firestore (Firebase
@@ -10,16 +11,17 @@ project `sparemint-57320`) under each signed-in user (email and password or Goog
 
 ## What it does
 
-- **Review inbox.** Bank, card and UPI alerts are parsed, deduplicated and classified. Clear
-  cases are applied by rule; unknown merchants, unclear transfers and possible card payments
-  wait for a one-tap decision. Reviewed items leave the inbox.
-- **Correct accounting.** Card purchases are spending once; paying the card bill only settles
-  the liability. Own-account transfers, cash withdrawals, investment movements and savings
-  contributions are never spending. Refunds offset spending. Cash dividends are income once.
-- **Goals and savings.** Target, optional deadline, contribution plan, budget breakdown,
-  progress, projections and a derived status. Savings pots accumulate without a target.
+- **Categorised spending.** Bank, card and UPI alerts are parsed, deduplicated and
+  classified. Spending with a known payee on one of your accounts or cards is categorised by
+  rule. Refunds offset spending in their category.
+- **An optional inbox.** Spending without a certain category waits in Review. Give it a
+  category to count it, or skip it; what is left there is simply not counted.
+- **Nothing but spending.** Card bill payments, transfers between your own accounts,
+  investment debits, salary and other money received are recognised and dropped. Accounts and
+  cards are just the bank, the last four digits and a type: no balances, dues, limits or
+  statements.
 - **Investments.** Holdings with valuation history, realised and unrealised gains and
-  dividends. A holding, or part of it, can be linked to exactly one goal.
+  dividends.
 - **Insights.** Daily, monthly and yearly charts and insight cards that show the calculation
   behind them.
 - **Privacy.** Message text, OTPs and full descriptions are never stored. Only daily and
@@ -80,9 +82,9 @@ flutter analyze
 flutter test
 ```
 
-The financial logic is tested without widgets: accounting rules, goals and projections,
-checkpoint behaviour (resume, restart, partial failure, overlap, duplicates, invalid cursors,
-multiple sources), reconciliation, investments and insights. Unit tests use
+The financial logic is tested without widgets: accounting rules, what is counted, asked about
+or skipped, checkpoint behaviour (resume, restart, partial failure, overlap, duplicates,
+invalid cursors, multiple sources), investments and insights. Unit tests use
 `fake_cloud_firestore`.
 
 `integration_test/app_test.dart` is the single entry point for the tests that run against the

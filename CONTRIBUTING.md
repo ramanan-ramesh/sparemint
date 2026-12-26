@@ -15,7 +15,7 @@
   | `chore/*` | tooling, build, repository settings |
 
 * Commits on a branch follow [Conventional Commits](https://www.conventionalcommits.org/)
-  (`feat(goals): ...`, `fix(review): ...`) and can be as granular as useful.
+  (`feat(accounts): ...`, `fix(review): ...`) and can be as granular as useful.
 * **Branches are kept after they land.** The squash commit on `main` records the branch name
   (`Squashed-branch:`), its tip (`Squashed-tip:`), the list of its commits and their
   `Co-authored-by:` trailers, so the detailed
