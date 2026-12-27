@@ -45,6 +45,24 @@ class Money {
     return '$sign${formatter.format(absolute / scale)}';
   }
 
+  /// A short form for chart axes, such as `₹1.2L` or `$3.4K`. INR uses
+  /// thousands, lakhs and crores.
+  static String formatCompact(int amountMinor, String currency) {
+    final value = amountMinor.abs() / minorPerMajor(currency);
+    final steps = currency == 'INR'
+        ? const [(1e7, 'Cr'), (1e5, 'L'), (1e3, 'K')]
+        : const [(1e9, 'B'), (1e6, 'M'), (1e3, 'K')];
+    var text = value.toStringAsFixed(value < 10 && value != 0 ? 1 : 0);
+    for (final (size, suffix) in steps) {
+      if (value < size) continue;
+      final scaled = value / size;
+      text = '${scaled.toStringAsFixed(scaled < 10 ? 1 : 0)}$suffix';
+      break;
+    }
+    text = text.replaceFirst(RegExp(r'\.0(?=\D|$)'), '');
+    return '${amountMinor < 0 ? '-' : ''}${symbol(currency)}$text';
+  }
+
   /// Parses a non-negative amount typed by the user, such as `1,23,456.50`,
   /// into minor units using integer arithmetic only. Returns null for
   /// anything else, including more decimals than the currency has.

@@ -26,4 +26,10 @@ jobs:
 
       - name: main is linear and contains only squash commits
         if: github.event_name == 'push'
-        run: sh tool/git/check-main-history.sh "$GITHUB_SHA"
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Only vet commits introduced by this push; earlier history predates the rule.
+          if echo "$BEFORE" | grep -Eq '^0+
+; then range="$GITHUB_SHA"; else range="$BEFORE..$GITHUB_SHA"; fi
+          sh tool/git/check-main-history.sh "$range"

@@ -20,7 +20,11 @@ import '../features/ingestion/data/push_message_source.dart';
 import '../features/ingestion/data/sms_inbox_source.dart';
 import '../features/ingestion/domain/financial_message_parser.dart';
 import '../features/ingestion/domain/source_checkpoint.dart';
+import '../features/insights/application/analytics_service.dart';
 import '../features/insights/application/insights_service.dart';
+import '../features/insights/application/saved_views_service.dart';
+import '../features/insights/data/analytics_repository.dart';
+import '../features/insights/data/saved_view_repository.dart';
 import '../features/insights/domain/salary.dart';
 import '../features/investments/application/investment_service.dart';
 import '../features/investments/data/investment_repository.dart';
@@ -115,12 +119,25 @@ class AppServices {
       clock: clock,
       ids: ids,
     );
+    analytics = AnalyticsService(
+      repository: AnalyticsRepository(store, collections),
+      ingestion: ingestion,
+      clock: clock,
+      reportingOffset: this.localOffset,
+    );
+    savedViews = SavedViewService(
+      store: store,
+      repository: SavedViewRepository(store, collections),
+      clock: clock,
+      ids: ids,
+    );
     insights = InsightsService(
       aggregates: aggregates,
       salary: salary,
       investments: investments,
       ingestion: ingestion,
       clock: clock,
+      analytics: analytics,
       reportingOffset: this.localOffset,
     );
   }
@@ -149,6 +166,8 @@ class AppServices {
   SmsAutoImporter? smsImporter;
   late final ReviewService review;
   late final SalaryService salary;
+  late final AnalyticsService analytics;
+  late final SavedViewService savedViews;
   late final InsightsService insights;
 
   Future<RecheckResult>? _recheck;

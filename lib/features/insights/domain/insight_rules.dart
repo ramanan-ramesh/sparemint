@@ -75,11 +75,13 @@ class InsightRules {
   static String _percent(double share) =>
       '${(share.abs() * 100).toStringAsFixed(share.abs() < 0.1 ? 1 : 0)}%';
 
-  /// Spending of [current] compared with the month before.
+  /// Spending of [current] compared with the month before. With
+  /// [excludesTagged] the figures leave out tagged spending and say so.
   static Insight? spendingChange(
     FinancialAggregate current,
-    FinancialAggregate previous,
-  ) {
+    FinancialAggregate previous, {
+    bool excludesTagged = false,
+  }) {
     if (previous.expense <= 0 || current.expense <= 0) return null;
     final change = (current.expense - previous.expense) / previous.expense;
     if (change.abs() < minimumChange) return null;
@@ -93,8 +95,12 @@ class InsightRules {
           'You spent ${Money.format(current.expense, current.currency)} in '
           '${monthName(current.period)}, ${_percent(change)} '
           '${up ? 'more' : 'less'} than in ${monthName(previous.period)} '
-          '(${Money.format(previous.expense, previous.currency)}).',
-      formula: '(spending this month - spending last month) / last month',
+          '(${Money.format(previous.expense, previous.currency)}).'
+          '${excludesTagged ? ' Tagged spending is not included.' : ''}',
+      formula: excludesTagged
+          ? '(untagged spending this month - untagged spending last month) '
+                '/ last month'
+          : '(spending this month - spending last month) / last month',
       evidence: {
         'current': current.expense,
         'previous': previous.expense,

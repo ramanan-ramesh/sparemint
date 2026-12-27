@@ -11,6 +11,7 @@ import '../features/home/presentation/home_screen.dart';
 import '../features/ingestion/application/sms_auto_importer.dart';
 import '../features/ingestion/presentation/review_cubit.dart';
 import '../features/ingestion/presentation/review_screen.dart';
+import '../features/insights/presentation/insights_cubit.dart';
 import '../features/insights/presentation/insights_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
 import 'app_services.dart';
@@ -267,7 +268,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 Expanded(
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 720),
+                      // Insights arranges itself in columns and uses the
+                      // width; the other destinations are single columns.
+                      constraints: BoxConstraints(
+                        maxWidth: _index == 2 ? 1600 : 720,
+                      ),
                       child: body,
                     ),
                   ),

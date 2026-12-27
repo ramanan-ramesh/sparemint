@@ -53,6 +53,7 @@ class DocumentStore implements StoreReader {
 
   /// Documents are kept encoded so callers can never mutate stored state.
   final Map<String, Map<String, String>> _documents = {};
+  final Map<String, int> _revisions = {};
   final StreamController<Set<String>> _changes =
       StreamController<Set<String>>.broadcast();
   final Set<Future<void>> _inFlight = {};
@@ -85,6 +86,11 @@ class DocumentStore implements StoreReader {
 
   /// Emits the set of collection paths touched by each committed transaction.
   Stream<Set<String>> get changes => _changes.stream;
+
+  /// How many commits have touched [collection] since the store was opened.
+  /// It changes with the commit itself, so a value derived from the
+  /// collection can be reused for as long as this number stays the same.
+  int revisionOf(String collection) => _revisions[collection] ?? 0;
 
   /// Completes when every commit so far has been acknowledged by Firestore,
   /// which offline means once a connection is back.
@@ -136,6 +142,7 @@ class DocumentStore implements StoreReader {
     var writes = 0;
     pending.forEach((collection, documents) {
       final local = _documents.putIfAbsent(collection, () => {});
+      _revisions[collection] = revisionOf(collection) + 1;
       final reference = firestore.collection(collection);
       documents.forEach((id, encoded) {
         if (writes == _maxBatchWrites) {

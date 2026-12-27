@@ -247,15 +247,23 @@ class SampleData {
     final report = await services.sync.sync(sms);
     if (report.error != null) throw StateError(report.error!);
 
-    // An expense no message reported, added by hand.
-    await services.review.recordManual(
-      amountMinor: 6200000,
-      currency: 'INR',
-      merchantName: 'Flights to Tokyo',
-      categoryId: 'travel',
-      creditCardId: 'sample-axis',
-      at: at(1, 20),
-    );
+    // A trip, added by hand and tagged: Insights analyses it under its tag
+    // and keeps it out of the everyday category figures.
+    for (final (name, category, rupees, day) in const [
+      ('Flights to Tokyo', 'travel', 62000, 20),
+      ('Shinjuku Hotel', 'travel', 18400, 22),
+      ('Ichiran Ramen', 'food', 3200, 23),
+    ]) {
+      await services.review.recordManual(
+        amountMinor: rupees * 100,
+        currency: 'INR',
+        merchantName: name,
+        categoryId: category,
+        creditCardId: 'sample-axis',
+        at: at(1, day),
+        tags: const ['Tokyo trip'],
+      );
+    }
     await services.investments.recordDividend(fund.id, 125000, at: at(1, 16));
   }
 

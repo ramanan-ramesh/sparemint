@@ -28,7 +28,8 @@ lib/
     events/             event index, accounting rules, aggregates, event processor
     ingestion/          sources, checkpoints, parsing, classification, categorization, inbox
     investments/        holdings, valuations, dividends, performance
-    insights/           deterministic insight engine, salary history
+    insights/           spending analytics (filters, calculator, saved views), deterministic
+                        insight engine, salary history
     home/, profile/     summary screen, income and settings
     */presentation      screens and cubits
   shared/widgets/       store-backed cubit, form sheet, cards, bar chart
@@ -43,14 +44,17 @@ commits; screens never write to the store directly.
 
 | Concept | Stored as | Purpose |
 | --- | --- | --- |
-| Financial event | `financialEventIndex` (compact), plus the derived lookups `eventAmountIndex` and `eventSourceReferences` that hold fingerprints only | Dedupe, correction and reversal. Never a user-facing history. |
-| Financial aggregate | `financialAggregates` | Daily and monthly metrics. The only input for analytics. |
+| Financial event | `financialEventIndex` (compact), plus the derived lookups `eventAmountIndex` and `eventSourceReferences` that hold fingerprints only | Dedupe, correction and reversal, and the contributions the spending analytics are calculated from (§9). Holds no message text. |
+| Financial aggregate | `financialAggregates` | Daily and monthly metrics. The input of Home and of the insight cards. |
 | Instrument | `accounts`, `creditCards` | The bank or issuer, last four digits, type and currency that alerts are matched to. No amount of any kind. |
 | Waiting transaction | `pendingReviews` | Spending without a certain category. Not counted. |
 | Investment | `investments`, `investmentValuations`, `investmentDividends` | Holdings, valuation history and dividend dates. |
 | Source checkpoint | `sourceCheckpoints` | Per source and account incremental sync state. |
+| Saved insight view | `savedInsightViews` | A named set-up of Insights: section, filters, selection and chart settings. No figures. |
 
 There is no transaction ledger. Raw message bodies are processed in memory and discarded.
+What Insights lists behind a figure is the compact index entry of each counted expense:
+date, payee, category, tags, account and amount (D-01).
 
 ## 4. Accounting model
 
@@ -190,13 +194,89 @@ calculations.
 
 ## 9. Insights
 
+Insights is one destination with three internal sections, **Overview**, **Categories** and
+**Tags**, that share one set of filters. Below the analytics, Overview keeps the rule-based
+insight cards (§9.5).
+
+### 9.1 Contributions, not a second store
+
+The spending analytics need more than the aggregates of §4 can answer: a scope by tag, any
+date range and interval, a filter by account, counts, and the expenses behind a figure. No
+fixed set of pre-aggregates covers these combinations, and a new one would have to be
+backfilled for everything already counted. The analytics are therefore calculated from the
+**contributions**: the applied entries of `financialEventIndex` that are spending or refunds.
+
+* The index already is the compact contribution record: fingerprint, day, amount in minor
+  units, currency, category or split, tags, account or card, merchant id and type. It holds
+  no message text, and nothing was added to it.
+* It is written in the transaction that counts, corrects (`reverse(old)` + `apply(new)`) or
+  removes an event, and an applied fingerprint is never applied again. A category or tag
+  change is therefore exact for every past period, and a re-imported message cannot
+  contribute twice.
+* `DocumentStore` holds the index in memory, so opening Insights fetches nothing.
+  `AnalyticsRepository` converts it once per change of the index
+  (`DocumentStore.revisionOf`), and `AnalyticsService` remembers each answer until the index
+  changes, so switching sections or returning to an earlier filter costs nothing.
+* The day of a contribution is the day it was counted on (`appliedAggregatePeriod`), which
+  keeps the analytics and the aggregates on the same calendar (D-10).
+
+The aggregates stay as they are and remain the input of Home and of the insight cards.
+
+### 9.2 Rules
+
+`SpendingAnalytics` is a pure calculator over the contributions. Every query is about one
+currency.
+
+| Rule | Detail |
+| --- | --- |
+| What counts | Purchases, fees and interest are expenses; refunds offset spending in their category and are not transactions of their own. Income, transfers between own accounts, card bill payments and investment debits never reach the index as spending (§5); investment entries are read only for the "Investing" figures. |
+| Scope | `untaggedOnly` (default), `taggedOnly` or `all`. A contribution is in exactly one of the first two. Changing section never changes the scope; the scope is always shown as a chip. |
+| Tags | A tag is the lower-cased name; the spelling used last is shown. Selecting tags in the filter limits the analysis to them whatever the scope. The detail of a tag in Tags is that tag by itself and leaves the filter untouched. A contribution with several tags appears under each of them and counts once everywhere else; totals are never sums of tag totals. |
+| Categories | A split expense contributes each part to its category and counts as one transaction. Spending without a category is the `unclassified` category and is never dropped; a composition says how much of it there is. |
+| Periods | Presets are rolling and resolved against today; a custom range is fixed. The interval defaults to daily up to 31 days, weekly up to 92, monthly up to three years, then quarterly and yearly; an interval is offered when it gives 2 to 62 points. Weeks start on Monday. |
+| Comparison | The previous period moves a range that starts on the first of a month by whole months (1 to 20 December against 1 to 20 November) and any other range by its number of days; "same period last year" moves both ends by a year. Intervals are compared position by position. |
+| Averages | The monthly average divides by the calendar months of the range, each counted by the share of its days that is covered, and by one month for a shorter range. The direction of a category is the slope of the least-squares line through its intervals. Both are rounded once; sums are integers throughout. |
+
+### 9.3 Mapping of the plan to the code
+
+| Concept | Where |
+| --- | --- |
+| Analytical contribution | `FinancialEventIndexEntry` read as `SpendingContribution` by `AnalyticsRepository` |
+| Update of a contribution | `ReviewService.resolve`, `recategorize`, `splitCategories`, `linkRefund`, `remove` through `FinancialEventProcessor.correct` |
+| Filter | `AnalyticsFilter` (range type, fixed dates, interval, scope, categories, tags, accounts, currency, comparison), `DateRange`, `AnalyticsPeriods` |
+| Results | `SpendingSummary`, `CategoryBreakdown`, `TrendDataPoint`, `SpendingTimeline`, `OverviewAnalytics`, `CategoryAnalytics`, `CategoryComparison`, `TagSummary`, `TagAnalytics`, `PeriodInspection` |
+| Use cases | `AnalyticsService`: `overview`, `spendingTimeline`, `categoryBreakdown`, `categoryAnalytics` (summary and trend), `categoryComparison`, `tagSummaries`, `tagAnalytics`, `inspectPeriod`. `SavedViewService`: `views`, `save`, `update`, `delete` |
+| Saved view | `SavedInsightView` holding an `InsightsView` (section, filter, selection, `ChartConfiguration` per `InsightChart`), in `savedInsightViews` |
+| State | `InsightsCubit`, a `StoreCubit` like the other destinations: `selectSection`, `setFilter`, `resetFilters`, `selectCategory`, `setComparedCategories`, `selectTag`, `configureChart`, `inspectPeriod`, `applySavedView`, `saveView`, `updateSavedView`, `deleteSavedView` |
+| Charts | `SeriesChart` (columns, lines, stacked columns), `DonutChart`, `RankedBars` in `insights/presentation/charts.dart`, drawn with `CustomPainter` like the existing `BarChart`; no chart package is used |
+
+### 9.4 Presentation
+
+* Widgets draw what `InsightsData` holds and calculate nothing. What is persisted as a view
+  (`InsightsView`) is separate from what is merely being looked at (search text, a selected
+  interval), which stays in the widgets.
+* A figure that failed to reload stays on screen with a notice and a retry; an empty range,
+  an empty app and a failed first load each have their own state.
+* Layout follows the width Insights is given (`InsightsScreen.sidebarFrom`, `DashboardGrid`): one column
+  with filters in a bottom sheet below 600 px, two columns to 1040 px, and from there a
+  filter panel that stays open with two or three columns beside it. Categories shows the list
+  next to the detail from 760 px. There is one cubit and one set of figures for all of them.
+* A chart states its content in a semantics label, shows the tapped interval in words above
+  it, and pairs every donut with names, amounts and shares.
+* A listed expense opens the form Review uses (`ReviewActions.recategorize`), so categories
+  and tags are corrected in one place.
+* Strings are English literals, as everywhere in the app: there is no localisation layer.
+
+### 9.5 Insight cards
+
 Every insight is a pure function in `InsightRules` and carries its formula and evidence.
-Month comparisons use complete periods only.
+Month comparisons use complete periods only. Spending change and category trend leave out
+tagged spending, so a trip does not read as a trend.
 
 | Insight | Rule |
 | --- | --- |
-| Spending change | last complete month vs the month before, at least 5 % |
-| Category trend | category total strictly higher in each of three months, at least 10 % overall |
+| Spending change | last complete month vs the month before, at least 5 %, untagged spending |
+| Category trend | category total strictly higher in each of three months, at least 10 % overall, untagged spending |
 | Salary change | latest revision vs the previous one |
 | Spending vs salary | average monthly spending after vs before the revision, compared with the salary change |
 | Investment return | value at month end - value at month start - contributions + withdrawals + cash dividends |
@@ -204,7 +284,10 @@ Month comparisons use complete periods only.
 
 ## 10. Navigation
 
-Four primary destinations: Home, Review, Insights, Accounts. Accounts consolidates bank
+Four primary destinations: Home, Review, Insights, Accounts. Insights switches between
+Overview, Categories and Tags with a segmented control of its own; the primary navigation is
+not involved, and on wide windows Insights uses the full width while the other destinations
+stay in a 720 px column. Accounts consolidates bank
 accounts, credit cards and investments. Bank accounts and cards are drawn as cards
 (`FinancialInstrumentPreview`) in a wallet; `InstrumentSetupCubit` drives their step-by-step
 setup and editing. A full account or card number exists only inside
@@ -283,7 +366,7 @@ app. The product-level summary is REQUIREMENTS §3.
 
 | ID | Decision | Rationale | Consequence for usage |
 | --- | --- | --- | --- |
-| D-01 | No transaction ledger: events are kept as compact `FinancialEventIndexEntry` fingerprints and daily and monthly `FinancialAggregate`s (§3). | Privacy and bounded storage; every analytic needs only totals. | No list of past transactions. Charts, categories and insights are the history; only the last 30 items can be corrected. |
+| D-01 | No transaction ledger: events are kept as compact `FinancialEventIndexEntry` fingerprints and daily and monthly `FinancialAggregate`s (§3). | Privacy and bounded storage; every analytic needs only totals and the compact entries. | No ledger screen and no message text. Insights lists the counted expenses behind a category, a tag or an interval with date, payee, category, tags, account and amount, and each can be corrected there. |
 | D-02 | Raw message text is processed in memory and discarded; a message that cannot be read leaves nothing behind (§6, §7). | Messages contain personal data and OTPs. | An unreadable message has to be pasted or imported again to retry. |
 | D-03 | Classification, categorisation and insights are explicit rules (`FinancialMessageParser`, `Categorizer`, `EventClassifier`, `InsightRules`). | Explainable, testable, offline, no service. | Every result comes from a rule. Unknown formats and payees are never guessed. |
 | D-04 | Spending is counted without the user only when every rule was certain (§5); otherwise it waits in Review, uncounted, for as long as the user likes. | The app tracks spending by category and is not a ledger that must balance, so nothing has to be accounted for; and a silent wrong guess is worse than a question. | Unknown payees, spending on instruments that were not added, cards of unknown kind, foreign-currency amounts, withdrawn cash and unclear messages wait for a category. Leaving or skipping them is always possible. |
@@ -295,9 +378,11 @@ app. The product-level summary is REQUIREMENTS §3.
 | D-10 | The reporting calendar uses the device's UTC offset captured at start-up (`AppServices.localOffset`). | One consistent calendar for aggregates and message times. | After a time-zone or daylight-saving change, restart the app. Events already recorded keep their day. |
 | D-11 | Comparisons use complete periods only. | A running month compared with a full one gives false alarms. | Month-over-month insights appear only after a month ends. |
 | D-13 | Salary history is append-only. | A permanent record makes revision comparisons trustworthy. | Mistakes are corrected by adding a new revision. |
-| D-14 | Corrections are `reverse(old)` + `apply(new)` of the compact entry in one transaction; investment holding state is not reverted. | Exact without a ledger. | Category changes, splits, refund links and "Do not count this" are offered for recent items; investment mistakes are fixed on the holding itself. |
+| D-14 | Corrections are `reverse(old)` + `apply(new)` of the compact entry in one transaction; investment holding state is not reverted. | Exact without a ledger. | Category changes, splits, tags and "Do not count this" are offered for recent items in Review and for any counted expense listed in Insights; refund links for recent items; investment mistakes are fixed on the holding itself. |
 | D-15 | Every source has a checkpoint advanced only after all outcomes are durable; every message and statement row has a fingerprint. | Imports must be idempotent and resumable. | Re-pasting or re-importing is always safe; skipped items stay skipped. |
 | D-16 | Accounts and cards carry no amounts, and no event has an effect on them. Balances, amounts owed, credit limits, billing cycles, statements, bill-payment and transfer reconciliation, income totals, goals and savings pots were removed. | Tracking expenses by category needs none of them, and keeping them right required every transaction to be accounted for. | Setting up an account or card asks only for the bank or issuer, the number and the type. Nothing shows what an account holds or what a card owes. |
+| D-17 | The spending analytics are calculated from the compact index entries, in memory, and each answer is kept until the index changes (§9.1). No aggregate per scope, tag or account is stored. | Scope, tags, accounts, any range and interval and the expenses behind a figure cannot be answered from a fixed set of pre-aggregates; a new aggregate would need a backfill of everything already counted and a second place to keep consistent. | Insights works for everything counted so far, on any filter, and stays exact after a category or tag is changed. |
+| D-18 | A tag is a grouping of its own. Tagged spending is left out of Overview, Categories, the spending-change and category-trend insights unless the scope says otherwise, and is analysed under its tag. | A trip or a one-off purchase would otherwise distort the everyday trend of its categories. | Everyday figures stay comparable from month to month; a trip has its own total, categories and timeline. Home still shows everything that was spent. |
 
 ## 14. Runtime, storage and time
 
@@ -349,7 +434,11 @@ app. The product-level summary is REQUIREMENTS §3.
 | Resync window after an invalid cursor | 30 days | `MessageSource.resyncWindow` |
 | Cross-source / date-only windows | 15 min / 36 h | `IngestionPipeline` |
 | How far before the oldest waiting item the re-check reads | 2 days | `ReviewService.recheckLeeway` |
-| Chart ranges | 14 days, 6 months, 5 years | `InsightsService` |
+| Default range and scope of Insights | last 6 months, untagged spending | `AnalyticsFilter` |
+| Points in a chart | at most 62 | `AnalyticsPeriods.maxPoints` |
+| Categories compared at once | 5 (the 3 largest until chosen) | `CategoryComparison.maxCategories`, `InsightsCubit.defaultCompared` |
+| Slices of a composition | 7, the rest as "Other categories" | `CategoryBreakdown.condensed` |
+| Insights layouts | one column below 600 px, three from 1100 px, filter panel from 1040 px | `DashboardGrid`, `InsightsScreen.sidebarFrom` |
 | Navigation rail | width >= 840 px | `app.dart` |
 | Default currency | INR | `Money.defaultCurrency` |
 

@@ -22,11 +22,15 @@ project `sparemint-57320`) under each signed-in user (email and password or Goog
   statements.
 - **Investments.** Holdings with valuation history, realised and unrealised gains and
   dividends.
-- **Insights.** Daily, monthly and yearly charts and insight cards that show the calculation
-  behind them.
+- **Insights.** Spending analytics in three sections that share one set of filters:
+  **Overview** (summary, trend, category composition), **Categories** (one category over
+  time, period comparisons, several categories side by side) and **Tags** (a trip or project
+  analysed on its own). Tagged spending stays out of the general figures unless the scope is
+  changed. Date range, interval, scope, comparison and each chart can be adjusted, and a
+  set-up can be saved as a named view. Insight cards show the calculation behind them.
 - **Privacy.** Message text, OTPs and full descriptions are never stored. Only daily and
-  monthly totals and a compact index for dedupe and corrections are kept, in Firestore
-  documents that only the installation's user can read.
+  monthly totals and a compact index for dedupe, corrections and analytics are kept, in
+  Firestore documents that only the installation's user can read.
 
 ## Run
 
@@ -84,14 +88,16 @@ flutter test
 
 The financial logic is tested without widgets: accounting rules, what is counted, asked about
 or skipped, checkpoint behaviour (resume, restart, partial failure, overlap, duplicates,
-invalid cursors, multiple sources), investments and insights. Unit tests use
-`fake_cloud_firestore`.
+invalid cursors, multiple sources), investments, insights and the spending analytics (scopes,
+tags, refunds, corrections, periods, saved views). Unit tests use `fake_cloud_firestore`;
+the Insights screens are tested as widgets at phone, tablet and desktop sizes.
 
 `integration_test/app_test.dart` is the single entry point for the tests that run against the
 Firebase Auth and Firestore emulators. It wipes the emulators before each test and runs the
 groups in `integration_test/tests/`: registration and email verification, sign-in errors,
 Google sign-in and account merging (with emulator Google tokens), linking from settings,
-security rules, and a full Firestore round trip. Emulator wiring and REST helpers (accounts,
+security rules, a full Firestore round trip, and Insights (analytics and saved views after a
+reload, retagging on screen). Emulator wiring and REST helpers (accounts,
 verification links) live in `integration_test/helpers/`. Start the emulators first
 (firebase-tools 16 needs Java 25 or newer), then run:
 

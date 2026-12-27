@@ -1,315 +1,308 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
-import '../../../core/money.dart';
 import '../../../shared/widgets/components.dart';
 import '../../../shared/widgets/store_cubit.dart';
-import '../../../shared/widgets/visuals.dart';
-import '../../events/domain/financial_aggregate.dart';
-import '../../ingestion/domain/categories.dart';
-import '../application/insights_service.dart';
+import '../domain/analytics_filter.dart';
 import '../domain/insight_rules.dart';
+import '../domain/insight_view.dart';
+import 'categories_section.dart';
+import 'insight_formats.dart';
+import 'insights_cubit.dart';
+import 'insights_filters.dart';
+import 'overview_section.dart';
+import 'saved_views_sheet.dart';
+import 'tags_section.dart';
 
-class InsightsData {
-  const InsightsData({
-    required this.currencies,
-    required this.currency,
-    required this.range,
-    required this.series,
-    required this.insights,
-    required this.merchantNames,
-  });
+/// The Insights destination: spending analytics in three sections that
+/// share one set of filters. Overview shows overall spending, Categories
+/// one category or several over time, Tags the spending grouped under a
+/// tag. The sections are switched here, not in the app's navigation.
+///
+/// Every figure comes from [InsightsCubit]; the widgets below only lay out
+/// and draw. The arrangement follows the width: one column and a filter
+/// sheet on a phone, two columns on a tablet, and on a large screen the
+/// filters stay open at the side.
+class InsightsScreen extends StatelessWidget {
+  const InsightsScreen({super.key});
 
-  final List<String> currencies;
-  final String currency;
-  final ReportRange range;
-  final List<FinancialAggregate> series;
-  final List<Insight> insights;
-  final Map<String, String> merchantNames;
-}
-
-class InsightsCubit extends StoreCubit<InsightsData> {
-  InsightsCubit(super.services);
-
-  ReportRange _range = ReportRange.monthly;
-  String? _currency;
-
-  void setRange(ReportRange range) {
-    _range = range;
-    unawaited(refresh());
-  }
-
-  void setCurrency(String currency) {
-    _currency = currency;
-    unawaited(refresh());
-  }
+  /// From this width the filters stay open at the side instead of opening
+  /// in a bottom sheet.
+  static const double sidebarFrom = 1040;
 
   @override
-  Future<InsightsData> load() async {
-    final currencies = await services.insights.currencies();
-    final currency = currencies.contains(_currency)
-        ? _currency!
-        : currencies.contains(Money.defaultCurrency)
-        ? Money.defaultCurrency
-        : currencies.first;
-    return InsightsData(
-      currencies: currencies,
-      currency: currency,
-      range: _range,
-      series: await services.insights.series(_range, currency),
-      insights: await services.insights.insights(currency),
-      merchantNames: await services.ingestion.merchantNames(),
+  Widget build(BuildContext context) =>
+      BlocBuilder<InsightsCubit, LoadState<InsightsData>>(
+        builder: (context, state) {
+          final data = state.data;
+          if (data == null) {
+            return state.error == null
+                ? const Center(child: CircularProgressIndicator())
+                : _LoadError(message: state.error!);
+          }
+          return LayoutBuilder(
+            builder: (context, constraints) => _InsightsBody(
+              data: data,
+              sidebar: constraints.maxWidth >= sidebarFrom,
+              staleBecause: state.error,
+            ),
+          );
+        },
+      );
+}
+
+class _LoadError extends StatelessWidget {
+  const _LoadError({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: EmptyState(
+      icon: Icons.error_outline,
+      title: 'Insights could not be loaded',
+      message: message,
+      action: FilledButton.tonal(
+        onPressed: context.read<InsightsCubit>().refresh,
+        child: const Text('Try again'),
+      ),
+    ),
+  );
+}
+
+class _InsightsBody extends StatelessWidget {
+  const _InsightsBody({
+    required this.data,
+    required this.sidebar,
+    required this.staleBecause,
+  });
+
+  final InsightsData data;
+
+  /// Whether there is room to keep the filters open at the side.
+  final bool sidebar;
+
+  /// Why the last reload failed, when the figures shown are older than the
+  /// data.
+  final String? staleBecause;
+
+  @override
+  Widget build(BuildContext context) {
+    final cubit = context.read<InsightsCubit>();
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+          child: _Header(data: data, showFilterAction: !sidebar),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<InsightsSection>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              segments: [
+                for (final section in InsightsSection.values)
+                  ButtonSegment(value: section, label: Text(section.label)),
+              ],
+              selected: {data.view.section},
+              onSelectionChanged: (selection) =>
+                  cubit.selectSection(selection.first),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: ActiveFilterChips(data: data),
+        ),
+        if (staleBecause != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: _StaleNotice(reason: staleBecause!),
+          ),
+        Expanded(
+          child: IndexedStack(
+            index: data.view.section.index,
+            children: [
+              OverviewSection(key: const ValueKey('overview'), data: data),
+              CategoriesSection(key: const ValueKey('categories'), data: data),
+              TagsSection(key: const ValueKey('tags'), data: data),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!sidebar) return content;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 304,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 0, 96),
+            children: [
+              AppCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Filters',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    InsightsFilterEditor(
+                      filter: data.view.filter,
+                      data: data,
+                      onChanged: cubit.setFilter,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(child: content),
+      ],
     );
   }
 }
 
-/// Charts and insight cards. Everything shown is read from aggregates; no
-/// individual transaction is listed because none is kept.
-class InsightsScreen extends StatefulWidget {
-  const InsightsScreen({super.key});
+/// The selected date range, which opens the presets, and the actions for
+/// filters and saved views.
+class _Header extends StatelessWidget {
+  const _Header({required this.data, required this.showFilterAction});
 
-  @override
-  State<InsightsScreen> createState() => _InsightsScreenState();
-}
-
-class _InsightsScreenState extends State<InsightsScreen> {
-  int? _selected;
-  ReportRange? _selectedFor;
-
-  static String barLabel(FinancialAggregate aggregate) =>
-      switch (aggregate.granularity) {
-        AggregateGranularity.day => int.parse(
-          aggregate.period.substring(8),
-        ).toString(),
-        AggregateGranularity.month => InsightRules.monthName(aggregate.period),
-        AggregateGranularity.year => aggregate.period,
-      };
-
-  static String periodTitle(FinancialAggregate aggregate) =>
-      switch (aggregate.granularity) {
-        AggregateGranularity.day => DateFormat.yMMMEd().format(
-          DateTime.parse(aggregate.period),
-        ),
-        AggregateGranularity.month => formatMonth(aggregate.period),
-        AggregateGranularity.year => aggregate.period,
-      };
-
-  @override
-  Widget build(BuildContext context) => LoadView<InsightsCubit, InsightsData>(
-    builder: (context, data) {
-      final theme = Theme.of(context);
-      final scheme = theme.colorScheme;
-      final cubit = context.read<InsightsCubit>();
-      final series = data.series;
-      final index =
-          _selectedFor == data.range &&
-              _selected != null &&
-              _selected! < series.length
-          ? _selected!
-          : series.length - 1;
-      final period = series[index];
-      final currency = data.currency;
-      String money(int minor, {bool signed = false}) =>
-          Money.format(minor, currency, signed: signed);
-      final categories =
-          period.dimension(Metrics.expenseCategoryPrefix).entries.toList()
-            ..sort((a, b) => b.value.compareTo(a.value));
-      final merchants =
-          period.dimension(Metrics.expenseMerchantPrefix).entries.toList()
-            ..sort((a, b) => b.value.compareTo(a.value));
-      final invested = period.metric(Metrics.investmentContributionTotal);
-
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: SegmentedButton<ReportRange>(
-                  showSelectedIcon: false,
-                  segments: [
-                    for (final range in ReportRange.values)
-                      ButtonSegment(value: range, label: Text(range.label)),
-                  ],
-                  selected: {data.range},
-                  onSelectionChanged: (selection) =>
-                      cubit.setRange(selection.first),
-                ),
-              ),
-              if (data.currencies.length > 1) ...[
-                const SizedBox(width: 12),
-                DropdownButton<String>(
-                  value: currency,
-                  underline: const SizedBox.shrink(),
-                  items: [
-                    for (final item in data.currencies)
-                      DropdownMenuItem(value: item, child: Text(item)),
-                  ],
-                  onChanged: (value) =>
-                      value == null ? null : cubit.setCurrency(value),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 12),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  periodTitle(period),
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 250),
-                  child: Text(
-                    money(period.expense),
-                    key: ValueKey('${period.period}-${period.expense}'),
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                Text('spent', style: theme.textTheme.bodySmall),
-                const SizedBox(height: 16),
-                BarChart(
-                  color: scheme.primary,
-                  selectedIndex: index,
-                  onSelected: (value) => setState(() {
-                    _selected = value;
-                    _selectedFor = data.range;
-                  }),
-                  data: [
-                    for (final point in series)
-                      BarDatum(barLabel(point), point.expense),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          if (categories.isNotEmpty) ...[
-            const SectionHeader('Where it went'),
-            AppCard(
-              child: Column(
-                children: [
-                  for (final entry in categories.take(6))
-                    _ShareRow(
-                      icon: Visuals.category(entry.key).icon,
-                      color: Visuals.category(entry.key).color,
-                      label: Categories.label(entry.key),
-                      amount: money(entry.value),
-                      share: period.expense <= 0
-                          ? 0
-                          : entry.value / period.expense,
-                    ),
-                ],
-              ),
-            ),
-          ],
-          if (merchants.isNotEmpty) ...[
-            const SectionHeader('Top merchants'),
-            AppCard(
-              child: Column(
-                children: [
-                  for (final entry in merchants.take(5))
-                    DetailRow(
-                      data.merchantNames[entry.key] ?? entry.key,
-                      money(entry.value),
-                    ),
-                ],
-              ),
-            ),
-          ],
-          if (invested != 0 || period.investmentReturns != 0) ...[
-            const SectionHeader('Investing'),
-            AppCard(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: StatTile(label: 'Invested', value: money(invested)),
-                  ),
-                  Expanded(
-                    child: StatTile(
-                      label: 'Realised returns',
-                      value: money(period.investmentReturns, signed: true),
-                      color: Visuals.gain(period.investmentReturns, scheme),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SectionHeader('Insights'),
-          if (data.insights.isEmpty)
-            Text(
-              'Insights appear once there are at least two complete months '
-              'to compare. Each one shows the calculation behind it.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          for (final insight in data.insights)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: InsightCard(insight: insight),
-            ),
-        ],
-      );
-    },
-  );
-}
-
-class _ShareRow extends StatelessWidget {
-  const _ShareRow({
-    required this.icon,
-    required this.color,
-    required this.label,
-    required this.amount,
-    required this.share,
-  });
-
-  final IconData icon;
-  final Color color;
-  final String label;
-  final String amount;
-  final double share;
+  final InsightsData data;
+  final bool showFilterAction;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 22),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(label, style: theme.textTheme.bodyMedium),
+    final cubit = context.read<InsightsCubit>();
+    final filter = data.view.filter;
+    final type = filter.dateRangeType;
+    // One for every filter that shows as a removable chip.
+    final restrictions =
+        (filter.tagIds.isEmpty &&
+                filter.transactionScope != TransactionScope.untaggedOnly
+            ? 1
+            : 0) +
+        (filter.aggregationInterval == null ? 0 : 1) +
+        (filter.comparisonPeriod == ComparisonPeriod.none ? 0 : 1) +
+        filter.categoryIds.length +
+        filter.tagIds.length +
+        filter.accountIds.length;
+    return Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: PopupMenuButton<DateRangeType>(
+              tooltip: 'Date range',
+              initialValue: type,
+              onSelected: (selected) async {
+                if (selected != DateRangeType.custom) {
+                  cubit.setFilter(filter.withRange(selected));
+                  return;
+                }
+                final picked = await pickCustomRange(context, filter, data);
+                if (picked != null) cubit.setFilter(picked);
+              },
+              itemBuilder: (context) => [
+                for (final option in DateRangeType.values)
+                  PopupMenuItem(
+                    value: option,
+                    child: Text(
+                      option == DateRangeType.custom
+                          ? '${option.label}…'
+                          : option.label,
                     ),
-                    Text(
-                      '$amount · ${(share * 100).toStringAsFixed(0)}%',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+                  ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.calendar_today_outlined, size: 20),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            type.label,
+                            style: Theme.of(context).textTheme.titleSmall,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            InsightFormats.range(data.range),
+                            style: Theme.of(context).textTheme.bodySmall,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
                     ),
+                    const Icon(Icons.arrow_drop_down),
                   ],
                 ),
-                const SizedBox(height: 6),
-                AnimatedBar(fraction: share, color: color, height: 6),
-              ],
+              ),
             ),
+          ),
+        ),
+        if (showFilterAction)
+          IconButton(
+            tooltip: 'Filters',
+            icon: Badge(
+              isLabelVisible: restrictions > 0,
+              label: Text('$restrictions'),
+              child: const Icon(Icons.filter_list),
+            ),
+            onPressed: () => showInsightsFilterSheet(context),
+          ),
+        IconButton(
+          tooltip: 'Saved views',
+          icon: Icon(
+            data.activeView == null
+                ? Icons.bookmarks_outlined
+                : Icons.bookmarks,
+          ),
+          onPressed: () => showSavedViewsSheet(context),
+        ),
+      ],
+    );
+  }
+}
+
+/// Says that the figures on screen are older than the data, and why.
+class _StaleNotice extends StatelessWidget {
+  const _StaleNotice({required this.reason});
+
+  final String reason;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AppCard(
+      color: scheme.errorContainer,
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+      child: Row(
+        children: [
+          Icon(Icons.sync_problem, color: scheme.onErrorContainer),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'These figures may be out of date: the last update failed. '
+              '$reason',
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+          ),
+          TextButton(
+            onPressed: context.read<InsightsCubit>().refresh,
+            child: const Text('Retry'),
           ),
         ],
       ),
