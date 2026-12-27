@@ -92,17 +92,9 @@ void main() {
     expect(find.text('Count as Cash spending'), findsOneWidget);
 
     await openTab(tester, 'Insights');
-    expect(find.text('Monthly'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Where it went'),
-      200,
-      scrollable: find
-          .descendant(
-            of: find.byType(ListView),
-            matching: find.byType(Scrollable),
-          )
-          .last,
-    );
+    expect(find.text('Spending over time'), findsOneWidget);
+    expect(find.text('Where it went'), findsOneWidget);
+    expect(find.text('Untagged spending'), findsOneWidget);
 
     await openTab(tester, 'Accounts');
     expect(find.text('HDFC Bank'), findsOneWidget);

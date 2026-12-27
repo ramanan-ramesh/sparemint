@@ -518,6 +518,7 @@ class ReviewService {
     String? creditCardId,
     String? categoryId,
     String? merchantName,
+    List<String> tags = const [],
   }) => _store.runTransaction((tx) async {
     if (amountMinor <= 0) {
       throw const ReviewException('Enter an amount above zero.');
@@ -544,6 +545,7 @@ class ReviewService {
         accountId: onCard ? null : accountId,
         creditCardId: creditCardId,
         categoryId: categoryId,
+        tags: normalizeTags(tags),
         merchantId: merchant?.merchantId,
       ),
     );

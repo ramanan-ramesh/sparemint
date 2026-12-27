@@ -29,6 +29,9 @@ class Collections {
 
   String get salaryRevisions => _path('salaryRevisions');
 
+  /// Filters and chart settings of Insights that the user saved by name.
+  String get savedInsightViews => _path('savedInsightViews');
+
   /// Document the store rewrites with every batch so it can tell when the
   /// batch has reached Firestore's local cache.
   String get commitMarker => _path('meta/commit');
@@ -51,5 +54,6 @@ class Collections {
     investmentValuations,
     investmentDividends,
     salaryRevisions,
+    savedInsightViews,
   ];
 }

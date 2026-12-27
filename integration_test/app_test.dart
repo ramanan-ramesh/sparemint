@@ -4,6 +4,7 @@ import 'package:integration_test/integration_test.dart';
 import 'helpers/firebase_emulator_helper.dart';
 import 'tests/authentication.dart';
 import 'tests/firestore_round_trip.dart';
+import 'tests/insights.dart';
 
 /// Single entry point for every integration test. Start the emulators first:
 ///
@@ -20,4 +21,5 @@ void main() {
 
   authenticationTests();
   firestoreRoundTripTests();
+  insightsTests();
 }

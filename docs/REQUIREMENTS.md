@@ -33,7 +33,9 @@ counted.
 * An inbox of transactions that have no category yet, each of which can be categorised or
   skipped.
 * Investment holdings.
-* Salary history, charts and rule-based insight cards.
+* Spending analytics in Insights: overall spending, single categories over time and tags
+  such as a trip, with shared filters, adjustable charts and saved views.
+* Salary history and rule-based insight cards.
 * Sample data to explore the app.
 
 ### 1.2 Out of scope for version 1.0
@@ -47,7 +49,7 @@ counted.
 | File picker for statements | The CSV text is pasted into a text field. |
 | Export, backup, restore, delete-all | Not available in the app; see §6. |
 | Currency conversion | Totals are shown per currency and never combined. |
-| A list of all past transactions | Only the 30 most recent items and aggregated totals are visible. |
+| A ledger of all past transactions | There is no ledger screen and no message text. Insights lists the counted expenses behind a category, a tag or an interval of a chart with date, payee, category, tags, account and amount. |
 | Bill reminders, notifications | Not available. |
 
 ## 2. Users and platforms
@@ -66,7 +68,8 @@ counted.
   method, and sign out, from Income and settings. Anonymous users from earlier versions keep
   working and are asked to add a method.* **R-PLAT-2** The app must run on Android, Windows and in a web browser from one code base.
 * **R-PLAT-3** The layout must adapt to the window: a bottom navigation bar below 840 logical
-  pixels of width, a navigation rail from 840 pixels.
+  pixels of width, a navigation rail from 840 pixels. Insights arranges its panels in one,
+  two or three columns and uses the full width of a wide window.
 * **R-PLAT-4** The app must keep working offline after its first start. Changes made offline
   are uploaded when a connection is back. The first start needs a connection to sign in.
 
@@ -77,7 +80,7 @@ record is in ARCHITECTURE §13.
 
 | # | Decision | What the user experiences | Why | Record |
 | --- | --- | --- | --- | --- |
-| P-1 | No transaction ledger | There is no scrollable history of every payment. Older activity is visible only as totals, charts and category breakdowns. | Privacy and storage size; analytics need only totals. | D-01 |
+| P-1 | No transaction ledger | There is no ledger and no stored message. Past activity is visible as totals, charts and category breakdowns, and Insights lists the counted expenses behind a figure with their date, payee, category, tags, account and amount. | Privacy and storage size; analytics need only totals and compact entries. | D-01 |
 | P-2 | Message text is never stored | After an import only amount, date, merchant, instrument and category remain. A message that could not be read leaves nothing behind. | Privacy. | D-02 |
 | P-3 | Deterministic rules only, no AI | Every category and insight comes from a rule. Unknown merchants are not guessed; they wait in Review. | Explainability and predictability. | D-03 |
 | P-4 | Only categorised spending counts | Spending is counted by itself only when its category, its account or card and the message are all certain. Everything else waits in Review and is not counted until the user gives it a category. Skipping an item, or leaving it there, is fine: nothing has to be dealt with. | The app tracks expenses by category; it is not a ledger that must balance. | D-04 |
@@ -91,8 +94,9 @@ record is in ARCHITECTURE §13.
 | P-12 | Dates follow the device's UTC offset at start-up | Days, months and message times use the offset the device had when the app started. After travelling or a daylight-saving change, restart the app. | Single, predictable reporting calendar. | D-10 |
 | P-13 | Complete periods only for comparisons | Month comparisons start once a period is over; the running month is never compared with a full one. | Avoid misleading early alarms. | D-11 |
 | P-15 | Salary history is append-only | A revision cannot be edited or deleted; a correction is a new revision. | Permanent record for comparisons. | D-13 |
-| P-16 | Corrections to recent items | The category of a recent item can be changed or split, a refund can be linked to its purchases, and an item can be taken out of the totals again. Investment holdings (units, cost) are never reverted automatically. | Corrections must be exact without a ledger. | D-14 |
+| P-16 | Corrections to counted items | The category of a recent item can be changed or split, a refund can be linked to its purchases, and an item can be taken out of the totals again. The same form opens from any expense listed in Insights, where its category and tags can be changed or the expense taken out. Investment holdings (units, cost) are never reverted automatically. | Corrections must be exact without a ledger. | D-14 |
 | P-17 | Skipped items stay skipped | "Skip" in Review leaves totals unchanged and the same message is not imported again. | Idempotent imports. | D-15 |
+| P-18 | Tagged spending is analysed on its own | An expense with a tag, such as a trip, is left out of Overview, Categories and the trend insights and shows under its tag in Insights, with its own total, categories and timeline. The scope "All spending" or "Tagged spending" includes it on request; the scope in use is always shown. Home shows everything that was spent. | A trip must not distort everyday trends. | D-18 |
 
 ## 4. Functional requirements
 
@@ -110,7 +114,8 @@ record is in ARCHITECTURE §13.
 ### 4.2 Navigation
 
 * **R-NAV-1** Four primary destinations: **Home, Review, Insights, Accounts**. Review shows a
-  badge with the number of transactions that wait for a category.
+  badge with the number of transactions that wait for a category. Insights has three sections
+  of its own, **Overview, Categories and Tags**, switched inside the destination.
 * **R-NAV-2** **Income and settings** is opened from the app bar and holds the account (sign-in
   methods, sign out), salary history,
   sources, categorisation rules, the data-handling principles and the consistency check.
@@ -277,13 +282,61 @@ record is in ARCHITECTURE §13.
 * **R-INS-1** Home must show what was spent in the current month next to the previous month's
   total, the number of transactions waiting for a category, the top categories of the month,
   the last six months and up to two insights.
-* **R-INS-2** Insights must offer daily (last 14 days), monthly (last 6 months) and yearly
-  (last 5 years) ranges with spending by category ("Where it went"), top merchants and
-  investing.
+* **R-INS-2** Insights must show spending analytics in three sections that share one set of
+  filters. All figures are arithmetic on the counted expenses; nothing is estimated, advised
+  or generated.
+* **R-INS-2a Scope.** Figures are made of **untagged spending** unless the user chooses
+  **Tagged spending** or **All spending**. The scope in use must always be visible, and
+  moving between sections must not change it. Opening a tag in Tags shows that tag only and
+  leaves the scope of the other sections as it was. Selecting tags in the filters limits
+  every figure to them.
+* **R-INS-2b What counts.** Purchases, fees and interest count; a refund reduces spending in
+  its category; transfers, card bill payments, income and investments never count. Spending
+  without a category must appear as **Unclassified**, never be left out, and a composition
+  must say how much of it there is. An expense split over categories counts in each with its
+  part and once as a transaction. An expense with several tags shows under each tag and
+  counts once in every other total. Amounts in different currencies are never added: every
+  figure is in one currency, chosen in the filters when there are several.
+* **R-INS-2c Filters.** Date range (this month, last month, last 3, 6 and 12 months, this
+  year, previous year, all time, or a custom range), interval (daily, weekly, monthly,
+  quarterly, yearly, as far as the range gives 2 to 62 points; chosen automatically
+  otherwise), scope, comparison (previous period or same period last year), categories, tags,
+  accounts and cards, and currency. Presets move on with time; a custom range stays fixed.
+  Active filters must show as chips that remove them, with one action to reset all. Filters
+  open in a bottom sheet on phones and tablets and stay open in a side panel on wide windows.
+* **R-INS-2d Overview.** Total spent, monthly average, top category and the change against
+  the previous period; spending per interval as columns or a line, optionally with the
+  comparison period; the category composition as a donut with names, amounts and shares, or
+  as ranked bars; the top categories, top merchants and investing. Tapping an interval must
+  show its categories and its expenses. Tapping a category must open it in Categories.
+* **R-INS-2e Categories.** A searchable list with icon, name and amount, in which the
+  selected category is marked. For a category: total, monthly average, highest interval,
+  change, number of transactions and transactions per month, average transaction and the
+  direction (average change per interval); the trend as a line or columns; this month and
+  this year so far against the same days before, and the selected range against the period
+  before it; and its expenses, which can be searched by payee, limited to an account or to
+  dates, and sorted. Up to five categories can be compared as lines, stacked or grouped
+  columns and ranked amounts.
+* **R-INS-2f Tags.** Every tag as a card with total, number of transactions, largest category
+  and dates, searchable and sortable by total, recency or name; a tag whose spending lies
+  outside the range says so. For a tag: total, transactions, average, first and last date;
+  its category composition; its spending per interval and cumulatively; and its expenses.
+  A category of the composition lists its expenses inside the tag and can be opened in
+  Categories, where the scope of the filters applies and is shown.
+* **R-INS-2g Chart settings.** Each chart has its own settings, offering only what applies to
+  it: chart type, metric (total, average per transaction, number of transactions), interval,
+  comparison, sorting and, for a tag, cumulative totals.
+* **R-INS-2h Saved views.** The section, filters, selection and chart settings can be saved
+  under a name, opened again, renamed, replaced with what is shown and deleted. Names are
+  unique.
+* **R-INS-2i States.** Insights must tell apart: loading; nothing counted yet; nothing in the
+  chosen range; a failed load, with a retry; and figures that could not be refreshed, which
+  stay on screen marked as possibly out of date.
 * **R-INS-3** Insight cards, each showing its formula and evidence: spending change (at least
   5 % month over month), category trend (rising three months in a row, at least 10 % overall),
   salary change, spending versus salary, monthly investment return and recurring expenses
-  (within 10 % of the three-month average every month).
+  (within 10 % of the three-month average every month). Spending change and category trend
+  are about untagged spending (P-18).
 * **R-INS-4** Salary revisions (effective date, monthly amount, currency, employer, note)
   must show the change against the previous revision.
 
@@ -306,6 +359,7 @@ record is in ARCHITECTURE §13.
 | NFR-REL-3 | All state must survive an app restart. |
 | NFR-ACC-1 | Money is stored as integer minor units (paise, cents). INR is grouped the Indian way (1,00,000). |
 | NFR-PERF-1 | A burst of changes (for example a statement import) must refresh each screen once, not once per row. |
+| NFR-PERF-2 | Opening Insights, switching its sections and returning to an earlier filter must not read storage or recalculate what has not changed. |
 | NFR-QUAL-1 | `flutter analyze` reports no issues and `flutter test` passes before a branch lands on `main`. |
 
 ## 6. Important technical facts for users
@@ -345,6 +399,9 @@ record is in ARCHITECTURE §13.
 | Checkpoints, resume, restart, partial failure, overlap, duplicates | `test/ingestion/checkpoint_sync_test.dart` |
 | Investments and dividends | `test/investments/investment_service_test.dart` |
 | Insights, complete periods, salary history | `test/insights/insights_test.dart` |
+| Spending analytics: scopes and tags, refunds, what is not spending, duplicates, currencies, corrections, periods and comparisons, saved views | `test/insights/analytics_test.dart` |
+| Insights state: filters, selection, chart settings, saved views, reload coalescing, stale figures | `test/insights/insights_cubit_test.dart` |
+| Insights screens: sections, drill-down, filters, chart settings, saved views, layouts from phone to desktop | `test/insights/insights_screen_test.dart`, `integration_test/tests/insights.dart` |
 | Account and card numbers, amount input | `test/accounts/instrument_identifier_test.dart` |
 | Account and card setup and editing without balances or dues | `test/accounts/instrument_setup_cubit_test.dart` |
 | Setup screens, masked preview, number privacy, layouts | `test/accounts/instrument_setup_flow_test.dart` |

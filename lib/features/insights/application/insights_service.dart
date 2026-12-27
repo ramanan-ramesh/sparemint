@@ -6,19 +6,10 @@ import '../../ingestion/data/ingestion_repository.dart';
 import '../../investments/application/investment_service.dart';
 import '../domain/insight_rules.dart';
 import '../domain/salary.dart';
+import 'analytics_service.dart';
 
-enum ReportRange {
-  daily('Daily'),
-  monthly('Monthly'),
-  yearly('Yearly');
-
-  const ReportRange(this.label);
-
-  final String label;
-}
-
-/// Reads aggregates, salary history and valuations and turns them
-/// into chart series and insights. It never reads individual events.
+/// Reads aggregates, salary history and valuations and turns them into
+/// insights.
 class InsightsService {
   InsightsService({
     required this._aggregates,
@@ -26,18 +17,22 @@ class InsightsService {
     required this._investments,
     required this._ingestion,
     required this._clock,
+    this._analytics,
     this.reportingOffset = Duration.zero,
   });
 
-  static const int dailyPoints = 14;
   static const int monthlyPoints = 6;
-  static const int yearlyPoints = 5;
 
   final AggregateRepository _aggregates;
   final SalaryService _salary;
   final InvestmentService _investments;
   final IngestionRepository _ingestion;
   final Clock _clock;
+
+  /// Tells tagged spending apart, so that a trip does not look like a
+  /// category that keeps rising. Without it category trends count
+  /// everything.
+  final AnalyticsService? _analytics;
 
   /// Offset from UTC of the calendar used for "today" and "this month".
   final Duration reportingOffset;
@@ -50,39 +45,6 @@ class InsightsService {
   Future<List<String>> currencies() async {
     final found = (await _aggregates.currencies()).toList()..sort();
     return found.isEmpty ? const ['INR'] : found;
-  }
-
-  /// Aggregates for the chart of [range], oldest first, ending today.
-  Future<List<FinancialAggregate>> series(
-    ReportRange range,
-    String currency,
-  ) async {
-    switch (range) {
-      case ReportRange.daily:
-        final today = DateTime.utc(_today.year, _today.month, _today.day);
-        return _aggregates.days([
-          for (var i = dailyPoints - 1; i >= 0; i--)
-            Period.dayKey(today.subtract(Duration(days: i))),
-        ], currency);
-      case ReportRange.monthly:
-        return _aggregates.months(
-          Period.lastMonths(currentMonth, monthlyPoints),
-          currency,
-        );
-      case ReportRange.yearly:
-        final active = await _aggregates.activeMonths(currency);
-        final thisYear = _today.year;
-        final firstYear = active.isEmpty
-            ? thisYear
-            : int.parse(Period.yearOfMonth(active.first));
-        final start = firstYear < thisYear - yearlyPoints + 1
-            ? thisYear - yearlyPoints + 1
-            : firstYear;
-        return Future.wait([
-          for (var year = start; year <= thisYear; year++)
-            _aggregates.year(year.toString().padLeft(4, '0'), currency),
-        ]);
-    }
   }
 
   /// Every insight whose rule currently holds for [currency], warnings
@@ -100,9 +62,20 @@ class InsightsService {
       if (insight != null) insights.add(insight);
     }
 
-    add(InsightRules.spendingChange(recent[2], recent[1]));
+    // Trends are about everyday spending: what carries a tag, such as a
+    // trip, is left out of them.
+    final everyday = await _untagged(recent);
+    add(
+      InsightRules.spendingChange(
+        everyday[2],
+        everyday[1],
+        excludesTagged:
+            everyday[2].expense != recent[2].expense ||
+            everyday[1].expense != recent[1].expense,
+      ),
+    );
 
-    insights.addAll(InsightRules.categoryTrends(recent).take(2));
+    insights.addAll(InsightRules.categoryTrends(everyday).take(2));
 
     final history = [
       for (final step in await _salary.history())
@@ -163,5 +136,37 @@ class InsightsService {
         return byTone != 0 ? byTone : a.$1.compareTo(b.$1);
       });
     return [for (final (_, insight) in indexed) insight];
+  }
+
+  /// [months] with their total and category totals reduced to untagged
+  /// spending.
+  Future<List<FinancialAggregate>> _untagged(
+    List<FinancialAggregate> months,
+  ) async {
+    final analytics = _analytics;
+    if (analytics == null) return months;
+    final untagged = <FinancialAggregate>[];
+    for (final month in months) {
+      final categories = await analytics.untaggedCategoryTotals(
+        month.period,
+        month.currency,
+      );
+      untagged.add(
+        FinancialAggregate(
+          granularity: month.granularity,
+          period: month.period,
+          currency: month.currency,
+          metrics: {
+            Metrics.expenseTotal: categories.values.fold(
+              0,
+              (sum, amount) => sum + amount,
+            ),
+            for (final entry in categories.entries)
+              '${Metrics.expenseCategoryPrefix}${entry.key}': entry.value,
+          },
+        ),
+      );
+    }
+    return untagged;
   }
 }

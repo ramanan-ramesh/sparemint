@@ -16,7 +16,9 @@ class TagsField extends StatefulWidget {
     required this.onChanged,
     this.suggestions = const [],
     this.label = 'Tags (optional)',
-    this.helper = 'Tags sit next to the category and do not change its total.',
+    this.helper =
+        'Tagged spending is analysed under its tag in Insights and left out '
+        'of the general category trends.',
   });
 
   final String label;
@@ -149,6 +151,7 @@ class _TagsFieldState extends State<TagsField> {
             labelText: widget.label,
             hintText: 'Add a tag, like a trip or a project',
             helperText: widget.helper,
+            helperMaxLines: 3,
             counterText: '',
             prefixIcon: const Icon(Icons.sell_outlined),
             suffixIcon: canCreate

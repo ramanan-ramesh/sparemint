@@ -188,35 +188,6 @@ void main() {
       );
     });
 
-    test('builds daily, monthly and yearly series from aggregates', () async {
-      await spend(10000, DateTime.utc(2026, 12, 20, 9), 'food');
-      await spend(20000, DateTime.utc(2026, 12, 18), 'food');
-      await spend(40000, DateTime.utc(2026, 9, 2), 'food');
-      await spend(80000, DateTime.utc(2025, 3, 2), 'food');
-
-      final daily = await service.series(ReportRange.daily, 'INR');
-      expect(daily, hasLength(14));
-      expect(daily.last.period, '2026-12-20');
-      expect(daily.last.expense, 10000);
-      expect(daily[11].expense, 20000);
-
-      final monthly = await service.series(ReportRange.monthly, 'INR');
-      expect(monthly.map((m) => m.period), [
-        '2026-07',
-        '2026-08',
-        '2026-09',
-        '2026-10',
-        '2026-11',
-        '2026-12',
-      ]);
-      expect(monthly.last.expense, 30000);
-      expect(monthly[2].expense, 40000);
-
-      final yearly = await service.series(ReportRange.yearly, 'INR');
-      expect(yearly.map((y) => y.period), ['2025', '2026']);
-      expect(yearly.last.expense, 70000);
-    });
-
     test(
       'combines spending, salary, investment and recurring insights',
       () async {

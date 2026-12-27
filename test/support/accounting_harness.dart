@@ -258,6 +258,9 @@ class FlakyStore implements DocumentStore {
   Future<void> flush() => inner.flush();
 
   @override
+  int revisionOf(String collection) => inner.revisionOf(collection);
+
+  @override
   Future<Map<String, dynamic>?> get(String collection, String id) =>
       inner.get(collection, id);
 
